@@ -1,10 +1,11 @@
 import Proposal from "../models/Proposal.js";
+import { toPublicProposal } from "../utils/proposalAccess.js";
 
 export const approvedProposals = async (req, res) => {
   try {
     const approvedProposals = await Proposal.find({ status: "approved" })
-      .populate({ path: "researcher", select: "name", model: "User" });
-    res.status(200).json({ approvedProposals });
+      .lean();
+    res.status(200).json({ approvedProposals: approvedProposals.map(toPublicProposal) });
   }
   catch (error) {
     res.status(500).json({

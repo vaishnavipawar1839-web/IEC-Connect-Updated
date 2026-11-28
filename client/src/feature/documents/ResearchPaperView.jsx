@@ -213,33 +213,34 @@ const ResearchPaperView = ({ proposal, autoDownload = false, onDownloadComplete 
                         </div>
                     </section>
 
-                    {/* Investigators Information */}
-                    <section>
-                        <div className="flex items-center gap-2 mb-4 border-b border-slate-200 pb-2">
-                            <User className="h-5 w-5 text-slate-800" />
-                            <h2 className="font-sans font-bold text-sm uppercase tracking-wider text-slate-900">
-                                Investigators Information
-                            </h2>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-6 font-sans bg-slate-50 p-6 rounded border border-slate-100">
-                            <div>
-                                <span className="block text-[10px] text-slate-400 font-bold uppercase mb-1">Principal Investigator</span>
-                                <span className="text-slate-900 font-bold text-base">{sectionA?.nameOfPrincipalInvestigator || "N/A"}</span>
+                    {!proposal.publicView && (
+                        <section>
+                            <div className="flex items-center gap-2 mb-4 border-b border-slate-200 pb-2">
+                                <User className="h-5 w-5 text-slate-800" />
+                                <h2 className="font-sans font-bold text-sm uppercase tracking-wider text-slate-900">
+                                    Investigators Information
+                                </h2>
                             </div>
-                            <div>
-                                <span className="block text-[10px] text-slate-400 font-bold uppercase mb-1">Department / Division</span>
-                                <span className="text-slate-900 font-medium text-sm">{sectionA?.departmentDivision || "N/A"}</span>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-6 font-sans bg-slate-50 p-6 rounded border border-slate-100">
+                                <div>
+                                    <span className="block text-[10px] text-slate-400 font-bold uppercase mb-1">Principal Investigator</span>
+                                    <span className="text-slate-900 font-bold text-base">{sectionA?.nameOfPrincipalInvestigator || "N/A"}</span>
+                                </div>
+                                <div>
+                                    <span className="block text-[10px] text-slate-400 font-bold uppercase mb-1">Department / Division</span>
+                                    <span className="text-slate-900 font-medium text-sm">{sectionA?.departmentDivision || "N/A"}</span>
+                                </div>
+                                <div>
+                                    <span className="block text-[10px] text-slate-400 font-bold uppercase mb-1">Studies as PI</span>
+                                    <span className="text-slate-900 font-medium text-sm">{sectionA?.piStudiesCount ?? "0"}</span>
+                                </div>
+                                <div>
+                                    <span className="block text-[10px] text-slate-400 font-bold uppercase mb-1">Studies as Co-PI</span>
+                                    <span className="text-slate-900 font-medium text-sm">{sectionA?.coPiStudiesCount ?? "0"}</span>
+                                </div>
                             </div>
-                            <div>
-                                <span className="block text-[10px] text-slate-400 font-bold uppercase mb-1">Studies as PI</span>
-                                <span className="text-slate-900 font-medium text-sm">{sectionA?.piStudiesCount ?? "0"}</span>
-                            </div>
-                            <div>
-                                <span className="block text-[10px] text-slate-400 font-bold uppercase mb-1">Studies as Co-PI</span>
-                                <span className="text-slate-900 font-medium text-sm">{sectionA?.coPiStudiesCount ?? "0"}</span>
-                            </div>
-                        </div>
-                    </section>
+                        </section>
+                    )}
                 </div>
 
                 <div className="mt-16 pt-8 border-t border-slate-200 text-center flex flex-col items-center">

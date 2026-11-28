@@ -11,10 +11,13 @@ import {
   getResearcherFields,
   isAssignedReviewer,
   isProposalOwner,
+  toPublicProposal,
 } from "../utils/proposalAccess.js";
 import { initializeProposalHistory, transitionProposal } from "../utils/proposalWorkflow.js";
 import { notifyProposalUsers } from "../utils/proposalNotifications.js";
 import { submitReviewerRecommendation } from "./trackingController.js";
+
+const researcherEditableStatuses = ["draft", "returned", "revision_required"];
 
 const proposalUploadDirectory = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -36,6 +39,16 @@ const getUploadFailureMessage = (error) => {
     return "The file was received, but the proposal could not be updated. Check the proposal fields and try again.";
   }
   return "The file was received, but could not be saved. Please retry or contact the administrator.";
+};
+
+const respondToProposalEditFailure = async (res, proposalId, researcherId, notFoundMessage) => {
+  const proposal = await Proposal.findOne({ _id: proposalId, researcher: researcherId });
+  if (!proposal) return res.status(404).json({ message: notFoundMessage });
+
+  const message = researcherEditableStatuses.includes(proposal.status)
+    ? "Proposal changed while being edited. Please reload and try again."
+    : "Proposal cannot be edited in its current workflow status";
+  return res.status(409).json({ message });
 };
 
 const sendProposalFile = (res, document, download = false) => {
@@ -78,14 +91,26 @@ export const saveDraft = async (req, res) => {
     let proposal;
     if (req.body._id) {
       proposal = await Proposal.findOneAndUpdate(
-        { _id: req.body._id, researcher: req.user.id },
+        {
+          _id: req.body._id,
+          researcher: req.user.id,
+          status: { $in: researcherEditableStatuses },
+        },
         proposalData,
         {
         new: true,
         runValidators: true
         }
       );
-      if (!proposal) return res.status(404).json({ message: "Draft not found" });
+      if (!proposal) {
+        const failureResponse = await respondToProposalEditFailure(
+          res,
+          req.body._id,
+          req.user.id,
+          "Draft not found"
+        );
+        return failureResponse;
+      }
     } else {
       proposal = new Proposal({ ...proposalData, status: "draft" });
       initializeProposalHistory(proposal, req.user.id);
@@ -317,6 +342,9 @@ export const getProposalById = async (req, res) => {
     if (!proposal) return res.status(404).json({ message: "Proposal not found" });
 
     if (!canAccessProposal(proposal, req.user)) {
+      if (proposal.status === "approved") {
+        return res.json(toPublicProposal(proposal));
+      }
       return res.status(403).json({ message: "Unauthorized access to this proposal" });
     }
 
@@ -368,11 +396,23 @@ export const updateProposal = async (req, res) => {
     }
 
     const proposal = await Proposal.findOneAndUpdate(
-      { _id: req.params.id, researcher: req.user.id },
+      {
+        _id: req.params.id,
+        researcher: req.user.id,
+        status: { $in: researcherEditableStatuses },
+      },
       updateData,
       { new: true, runValidators: true }
     );
-    if (!proposal) return res.status(404).json({ message: "Proposal not found" });
+    if (!proposal) {
+      const failureResponse = await respondToProposalEditFailure(
+        res,
+        req.params.id,
+        req.user.id,
+        "Proposal not found"
+      );
+      return failureResponse;
+    }
     res.json(proposal);
   } catch (error) {
     res.status(400).json({ message: "Failed to update", error: error.message });
