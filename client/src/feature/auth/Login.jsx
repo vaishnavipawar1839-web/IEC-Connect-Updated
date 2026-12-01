@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { toast } from "sonner";
 import { Shield, Eye, EyeOff, FlaskConical, BookOpen, Users, UserCog, ArrowLeft, CheckCircle2, Home } from "lucide-react";
@@ -127,9 +127,12 @@ function RoleSelector({ onSelect }) {
 /* ── Main Login Component ──────────────────────────────────── */
 const Login = () => {
   const { login, status } = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
 
-  const [selectedRole, setSelectedRole] = useState(null);
+  const [selectedRole, setSelectedRole] = useState(
+    ROLES.find((role) => role.key === location.state?.role) || null
+  );
   const [form, setForm] = useState({ email: "", password: "" });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -317,9 +320,22 @@ const Login = () => {
               </Button>
 
               <div className="flex justify-between text-sm">
-                <Link to="/forgot-password" className="text-[#8b7cf6] hover:text-[#6d5ce8] transition-colors">
-                  Forgot Password?
-                </Link>
+                {selectedRole.key === "reviewer" ? (
+                  <span className="text-xs text-[#7c73a0]">
+                    Password recovery is not available here. Contact an administrator.
+                  </span>
+                ) : (
+                  <Link
+                    to="/forgot-password"
+                    state={{
+                      role: selectedRole.key,
+                      email: selectedRole.key === "researcher" ? form.email.trim() : "",
+                    }}
+                    className="text-[#8b7cf6] hover:text-[#6d5ce8] transition-colors"
+                  >
+                    Forgot Password?
+                  </Link>
+                )}
                 {selectedRole.key === "researcher" && (
                   <Link to="/register" className="text-[#8b7cf6] hover:text-[#6d5ce8] transition-colors font-medium">
                     Create Account

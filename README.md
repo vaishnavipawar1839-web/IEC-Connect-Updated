@@ -64,14 +64,14 @@ cd IEC-Connect
 cd server  
 npm install  
 
-Create a `.env` file:
-PORT=5000  
-MONGO_URI=your_mongodb_connection_string  
-JWT_SECRET=your_secret_key  
-JWT_REFRESH_SECRET=your_refresh_secret_key
-EMAIL_USER=your_smtp_account
-EMAIL_PASS=your_smtp_app_password
-APP_URL=http://localhost:5173
+Copy `server/.env.example` to `server/.env` for local development and fill in the required values. Keep `server/.env` private; it is ignored by Git. For production, configure these values through the hosting provider's secret/environment settings.
+
+For Gmail delivery, set `EMAIL_USER` to the sender account's full Gmail address and `EMAIL_PASS` to that account's Google App Password (not its regular sign-in password). Enable two-step verification and create the App Password through the Google account security settings. If organizational policy prevents App Passwords, use an approved SMTP relay and update the transport configuration rather than placing credentials in source.
+
+Password recovery supports Admin, Scrutiny, and Researcher accounts. Staff destinations are looked up by role and must resolve to one account; Researcher destinations require a unique email match with the `researcher` role. Previewed addresses are masked and reset requests use generic responses. Preview requests have a separate limit of 10 per role/IP per 15 minutes, email sends 5 per role/IP, token validation 10 per IP, and password resets 5 per IP. The default limiter store is process-local; multi-instance deployments need a shared store. Reset links use `APP_URL`, falling back to `ALLOWED_ORIGIN`.
+
+### 🔐 Initial Staff Provisioning
+The application has no public admin or scrutiny registration route. To provision the initial accounts, inspect the target MongoDB database and run `npm run provision:staff` from `server`. The script requests account profile details, hides password input, hashes passwords with the existing bcrypt implementation, refuses duplicate accounts, and requires explicit confirmation showing the target database and normalized emails. It uses a transaction when supported and verified rollback otherwise. Do not pass passwords as command-line arguments or commit environment files.
 
 Run backend:
 npm start  
@@ -106,7 +106,7 @@ Check the client from the `client` directory with `npm run lint` and `npm run bu
 - `POST /api/tracking/proposals/:id/reviews` accepts `{ "recommendation": "approve | request_revision | reject", "comments": "..." }` from an assigned reviewer.
 - `POST /api/tracking/proposals/:id/final-decision` accepts `{ "decision": "approved | rejected", "reason": "..." }` from an admin after all assigned reviewers respond.
 
-Proposal status transitions are kept in an append-only `statusHistory`. Reviewer recommendations are stored per reviewer and review cycle; resubmissions start a new cycle without deleting previous records. Email delivery requires the `EMAIL_USER`, `EMAIL_PASS`, and `APP_URL` environment variables; notification and workflow writes continue if email delivery is unavailable.
+Proposal status transitions are kept in an append-only `statusHistory`. Reviewer recommendations are stored per reviewer and review cycle; resubmissions start a new cycle without deleting previous records. Email delivery requires `EMAIL_USER` and `EMAIL_PASS`; `APP_URL` or `ALLOWED_ORIGIN` configures email links. Notification and workflow writes continue if email delivery is unavailable.
 
 ## 📈 Future Scope
 - AI-based proposal analysis  

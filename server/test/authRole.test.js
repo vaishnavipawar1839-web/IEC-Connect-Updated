@@ -76,6 +76,39 @@ test("reviewer can sign in when the selected role matches", async (t) => {
   assert.ok(response.cookieValue);
 });
 
+test("all database-backed roles authenticate with bcrypt passwords", async (t) => {
+  const previousFindOne = User.findOne;
+  const previousJwtSecret = process.env.JWT_SECRET;
+  const previousRefreshSecret = process.env.JWT_REFRESH_SECRET;
+  process.env.JWT_SECRET = "test-access-secret";
+  process.env.JWT_REFRESH_SECRET = "test-refresh-secret";
+  t.after(() => {
+    User.findOne = previousFindOne;
+    if (previousJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousJwtSecret;
+    if (previousRefreshSecret === undefined) delete process.env.JWT_REFRESH_SECRET;
+    else process.env.JWT_REFRESH_SECRET = previousRefreshSecret;
+  });
+
+  for (const role of ["researcher", "reviewer", "admin", "scrutiny"]) {
+    const password = `Valid-${role}-password`;
+    User.findOne = async () => ({
+      _id: `64b00000000000000000000${role.length}`,
+      name: `${role} user`,
+      email: `${role}@example.org`,
+      role,
+      password: await bcrypt.hash(password, 10),
+    });
+
+    const response = makeResponse();
+    await loginUser({ body: { email: `${role}@example.org`, password, role } }, response);
+
+    assert.equal(response.statusCode, 200, `${role} should authenticate`);
+    assert.equal(response.body.user.role, role);
+    assert.equal(jwt.decode(response.body.accessToken).role, role);
+  }
+});
+
 test("admin provisioning creates reviewer accounts with a hashed password", async (t) => {
   const previousFindOne = User.findOne;
   const previousCountDocuments = User.countDocuments;

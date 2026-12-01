@@ -3,7 +3,7 @@ import Proposal from "../models/Proposal.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import nodemailer from "nodemailer";
+import { emailService } from "../utils/emailService.js";
 
 const refreshCookieOptions = () => ({
   httpOnly: true,
@@ -172,62 +172,103 @@ export const getPublicStats = async (req, res) => {
   }
 };
 
+const PASSWORD_RECOVERY_ROLES = new Set(["admin", "scrutiny", "researcher"]);
+const RECOVERY_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RECOVERY_RESPONSE = {
+  message: "If an account matches this recovery request, reset instructions will be sent to its registered address.",
+};
+const PREVIEW_RESPONSE = {
+  message: "Confirm the masked destination. If an account matches, the link will be sent to its registered address.",
+};
+
+const maskEmail = (email) => {
+  if (typeof email !== "string") return null;
+  const atIndex = email.lastIndexOf("@");
+  if (atIndex <= 0 || atIndex === email.length - 1) return null;
+  return `${email[0]}*******************${email.slice(atIndex)}`;
+};
+
+const findRecoveryAccount = async (role, email) => {
+  const projection = "email role resetPasswordToken resetPasswordExpires";
+  if (role === "researcher" && !RECOVERY_EMAIL_PATTERN.test(email)) return null;
+  const filter = role === "researcher" ? { role, email } : { role };
+  const accounts = await User.find(filter)
+    .select(projection)
+    .limit(2);
+  return accounts.length === 1 ? accounts[0] : null;
+};
+
 export const forgotPassword = async (req, res) => {
+  const { role, action } = req.body || {};
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  if (!PASSWORD_RECOVERY_ROLES.has(role) || !["preview", "send"].includes(action)) {
+    return res.status(202).json({ ...RECOVERY_RESPONSE, maskedEmail: null });
+  }
+
   try {
-    const { email } = req.body;
-    const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
-    const user = await User.findOne({ email: normalizedEmail });
-    if (!user) return res.status(404).json({ message: "No account with that email exists" });
-
-    const resetToken = crypto.randomBytes(32).toString("hex");
-    user.resetPasswordToken = crypto.createHash("sha256").update(resetToken).digest("hex");
-    user.resetPasswordExpires = Date.now() + 15 * 60 * 1000;
-    await user.save();
-
-    const resetUrl = `${process.env.ALLOWED_ORIGIN || "http://localhost:5173"}/reset-password/${resetToken}`;
-
-    let transporter;
-    if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
-      return res.status(500).json({ message: "Server email is not configured. Please contact the administrator." });
+    const user = await findRecoveryAccount(role, email);
+    if (action === "preview") {
+      const emailToMask = role === "researcher" ? user?.email || email : user?.email;
+      return res.json({
+        ...PREVIEW_RESPONSE,
+        maskedEmail: maskEmail(emailToMask),
+      });
     }
 
-      transporter = nodemailer.createTransport({
-        service: "gmail",
-        auth: {
-          user: process.env.EMAIL_USER,
-          pass: process.env.EMAIL_PASS,
-        },
-        secure: false,
-        port: 587,
-      });
-      // Verify connection configuration
-      transporter.verify((error, success) => {
-        if (error) {
-          console.error("Nodemailer configuration error:", error);
-        } else {
-          console.log("Nodemailer server is ready to take messages");
+    if (user) {
+      const resetToken = crypto.randomBytes(32).toString("hex");
+      user.resetPasswordToken = crypto.createHash("sha256").update(resetToken).digest("hex");
+      user.resetPasswordExpires = new Date(Date.now() + 15 * 60 * 1000);
+
+      try {
+        await user.save();
+        const appUrl = process.env.APP_URL || process.env.ALLOWED_ORIGIN || "http://localhost:5173";
+        const resetUrl = `${appUrl.replace(/\/$/, "")}/reset-password/${resetToken}`;
+        await emailService.sendPasswordResetEmail({ to: user.email, resetUrl });
+      } catch (error) {
+        user.resetPasswordToken = undefined;
+        user.resetPasswordExpires = undefined;
+        try {
+          await user.save();
+        } catch {
+          console.error("Could not clear the unused password reset token");
         }
-      });
 
-    const message = {
-      from: `"EthixPortal" <${process.env.EMAIL_USER}>`,
-      to: user.email,
-      subject: "Password Reset Request",
-      html: `<div style="font-family: sans-serif; max-width: 500px; margin: auto; padding: 20px; border: 1px solid #e5e1ff; border-radius: 12px;">
-      <h2 style="color: #3d3654; margin-bottom: 20px;">Password Reset Request</h2>
-      <p style="color: #7c73a0; font-size: 16px;">You recently requested to reset your password for your EthixPortal account.</p>
-      <p style="color: #7c73a0; font-size: 16px;">Click the button below to reset it:</p>
-      <a href="${resetUrl}" style="display: inline-block; padding: 12px 24px; background-color: #8b7cf6; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; margin: 20px 0;">Reset Password</a>
-      <p style="color: #7c73a0; font-size: 14px;">If you did not request a password reset, please ignore this email or contact support if you have questions.</p>
-      <p style="color: #a09ac0; font-size: 12px; margin-top: 30px;">This link will expire in 15 minutes.</p>
-      </div>`,
-    };
-
-    await transporter.sendMail(message);
-
-    res.json({ message: "Password reset link sent to your email" });
+        console.error("Password reset delivery failed:", error.code || error.name || "unknown");
+      }
+    }
   } catch (error) {
-    res.status(500).json({ message: "Error sending email", error: error.message });
+    console.error("Password recovery request failed:", error.name || "unknown");
+    if (action === "preview") {
+      return res.status(503).json({
+        ...PREVIEW_RESPONSE,
+        maskedEmail: null,
+      });
+    }
+  }
+
+  return res.status(202).json(RECOVERY_RESPONSE);
+};
+
+export const validateResetToken = async (req, res) => {
+  const { token } = req.params;
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+    return res.status(400).json({ message: "Invalid or expired reset token" });
+  }
+
+  try {
+    const hashedToken = crypto.createHash("sha256").update(token).digest("hex");
+    const user = await User.findOne({
+      resetPasswordToken: hashedToken,
+      resetPasswordExpires: { $gt: Date.now() },
+      role: { $in: [...PASSWORD_RECOVERY_ROLES] },
+    }).select("role");
+    if (!user) return res.status(400).json({ message: "Invalid or expired reset token" });
+
+    res.set("Cache-Control", "no-store");
+    return res.json({ role: user.role });
+  } catch {
+    return res.status(500).json({ message: "Unable to validate the reset link" });
   }
 };
 
@@ -236,21 +277,33 @@ export const resetPassword = async (req, res) => {
     const { token } = req.params;
     const { password } = req.body;
 
+    if (typeof password !== "string" || password.length < 10) {
+      return res.status(400).json({ message: "Password must be at least 10 characters" });
+    }
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+      return res.status(400).json({ message: "Invalid or expired reset token" });
+    }
+
     const hashedToken = crypto.createHash("sha256").update(token).digest("hex");
-    const user = await User.findOne({
-      resetPasswordToken: hashedToken,
-      resetPasswordExpires: { $gt: Date.now() },
-    });
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const user = await User.findOneAndUpdate(
+      {
+        resetPasswordToken: hashedToken,
+        resetPasswordExpires: { $gt: Date.now() },
+        role: { $in: [...PASSWORD_RECOVERY_ROLES] },
+      },
+      {
+        $set: { password: hashedPassword },
+        $unset: { resetPasswordToken: "", resetPasswordExpires: "" },
+      },
+      { new: false, runValidators: true }
+    );
 
     if (!user) return res.status(400).json({ message: "Invalid or expired reset token" });
 
-    user.password = await bcrypt.hash(password, 10);
-    user.resetPasswordToken = undefined;
-    user.resetPasswordExpires = undefined;
-    await user.save();
-
-    res.json({ message: "Password reset successful" });
-  } catch (error) {
-    res.status(500).json({ message: "Server error", error: error.message });
+    res.set("Cache-Control", "no-store");
+    res.json({ message: "Password reset successful", role: user.role });
+  } catch {
+    res.status(500).json({ message: "Unable to reset the password" });
   }
 };
