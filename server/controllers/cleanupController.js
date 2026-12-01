@@ -1,4 +1,5 @@
 import Proposal from "../models/Proposal.js";
+import { logServerError, publicErrorMessage } from "../utils/errorHandling.js";
 import User from "../models/User.js";
 
 // WARNING: This permanently deletes all proposals (and optionally users) from the database.
@@ -11,7 +12,10 @@ export const clearAllData = async (req, res) => {
     // await User.deleteMany({ role: { $ne: "admin" } });
     res.json({ message: "All data cleared successfully" });
   } catch (err) {
-    console.error("Data clearance failed:", err);
-    res.status(500).json({ message: "Failed to clear data", error: err.message });
+    logServerError("Data cleanup failed", err);
+    res.status(500).json({
+      message: "Failed to clear data",
+      error: publicErrorMessage(err, "Request could not be completed"),
+    });
   }
 };

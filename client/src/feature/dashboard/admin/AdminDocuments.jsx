@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PlusCircle, FileText, Download, Trash2, Edit } from "lucide-react";
 import { toast } from "sonner";
+import { downloadFile } from "../../../utils/downloadFile";
 import api from "../../../api/axios";
 
 const subCategories = {
@@ -109,11 +110,12 @@ export default function AdminDocuments() {
     }
   };
 
-  const downloadDoc = (fileUrl, fileName) => {
-    const a = document.createElement("a");
-    a.href = fileUrl;
-    a.download = fileName;
-    a.click();
+  const downloadDoc = async (fileUrl, fileName) => {
+    try {
+      await downloadFile(fileUrl, fileName);
+    } catch {
+      toast.error("Failed to download document");
+    }
   };
 
   return (

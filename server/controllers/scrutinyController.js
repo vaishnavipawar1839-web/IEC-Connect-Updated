@@ -2,6 +2,7 @@ import Proposal from "../models/Proposal.js";
 import User from "../models/User.js";
 import { transitionProposal } from "../utils/proposalWorkflow.js";
 import { notifyProposalUsers } from "../utils/proposalNotifications.js";
+import { logServerError, publicErrorMessage } from "../utils/errorHandling.js";
 
 /* ================= GET SCRUTINY DASHBOARD ================= */
 export const getScrutinyDashboard = async (req, res) => {
@@ -92,6 +93,10 @@ export const scrutinyAction = async (req, res) => {
         res.json({ message: "Action submitted successfully", proposal });
 
     } catch (error) {
-        res.status(error.statusCode || 500).json({ message: "Action failed", error: error.message });
+        logServerError("Scrutiny action failed", error);
+        res.status(error.statusCode || 500).json({
+            message: "Action failed",
+            error: publicErrorMessage(error, "Request could not be completed"),
+        });
     }
 };

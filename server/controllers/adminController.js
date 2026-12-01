@@ -3,6 +3,7 @@ import User from "../models/User.js";
 import bcrypt from "bcryptjs";
 import { transitionProposal } from "../utils/proposalWorkflow.js";
 import { notifyProposalUsers } from "../utils/proposalNotifications.js";
+import { logServerError, publicErrorMessage } from "../utils/errorHandling.js";
 import { assignProposalReviewers, submitFinalDecision } from "./trackingController.js";
 
 /* ─────────────────────────────────────────────
@@ -124,7 +125,11 @@ export const verifyPayment = async (req, res) => {
     });
     res.json({ message: "Payment verified successfully", proposal });
   } catch (error) {
-    res.status(error.statusCode || 500).json({ message: "Failed to verify payment", error: error.message });
+    logServerError("Payment verification failed", error);
+    res.status(error.statusCode || 500).json({
+      message: "Failed to verify payment",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -152,7 +157,11 @@ export const rejectPayment = async (req, res) => {
     });
     res.json({ message: "Payment rejected", proposal });
   } catch (error) {
-    res.status(error.statusCode || 500).json({ message: "Failed to reject payment", error: error.message });
+    logServerError("Payment rejection failed", error);
+    res.status(error.statusCode || 500).json({
+      message: "Failed to reject payment",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -200,9 +209,13 @@ export const verifyProposal = async (req, res) => {
       proposal,
     });
   } catch (error) {
+    logServerError("Proposal verification failed", error);
     res
       .status(error.statusCode || 500)
-      .json({ message: "Verification failed", error: error.message });
+      .json({
+        message: "Verification failed",
+        error: publicErrorMessage(error, "Request could not be completed"),
+      });
   }
 };
 
@@ -238,7 +251,11 @@ export const returnProposal = async (req, res) => {
     });
     res.json({ message: "Proposal returned for correction", proposal });
   } catch (error) {
-    res.status(error.statusCode || 500).json({ message: "Failed to return proposal", error: error.message });
+    logServerError("Proposal return failed", error);
+    res.status(error.statusCode || 500).json({
+      message: "Failed to return proposal",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 

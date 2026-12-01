@@ -3,6 +3,7 @@ import { CheckCircle2, XCircle, FileText, Download, FolderOpen } from "lucide-re
 import { Link } from "react-router-dom";
 import api from "../../api/axios";
 import { toast } from "sonner";
+import { downloadFile } from "../../utils/downloadFile";
 
 const sections = [
   {
@@ -74,11 +75,12 @@ export default function RequiredDocuments() {
     fetchDocs();
   }, []);
 
-  const downloadFile = (fileUrl, fileName) => {
-    const a = document.createElement("a");
-    a.href = fileUrl;
-    a.download = fileName;
-    a.click();
+  const downloadTemplate = async (fileUrl, fileName) => {
+    try {
+      await downloadFile(fileUrl, fileName);
+    } catch {
+      toast.error("Failed to download official document");
+    }
   };
 
   const getMatchedFile = (docName, sectionTitle) => {
@@ -146,7 +148,7 @@ export default function RequiredDocuments() {
                       <td className="py-3 text-right">
                         {matched ? (
                           <button
-                            onClick={() => downloadFile(matched.fileUrl, matched.fileName)}
+                            onClick={() => downloadTemplate(matched.fileUrl, matched.fileName)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#f0eeff] text-[#6d5ce8] hover:bg-[#8b7cf6] hover:text-white rounded-lg transition-all text-[10px] font-bold border border-[#e5e1ff]"
                           >
                             <Download className="h-3 w-3" /> Download

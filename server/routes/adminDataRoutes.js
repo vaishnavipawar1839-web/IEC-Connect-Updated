@@ -1,7 +1,7 @@
 import express from "express";
 import { authenticate } from "../middleware/authMiddleware.js";
 import { authorizeRoles } from "../middleware/roleMiddleware.js";
-import { upload } from "../middleware/upload.js";
+import { uploadSingle } from "../middleware/upload.js";
 import {
   getDocuments,
   uploadDocument,
@@ -22,8 +22,8 @@ router.use(authorizeRoles("admin"));
 
 // Documents
 router.get("/documents", getDocuments);
-router.post("/documents", upload.single("file"), uploadDocument);
-router.put("/documents/:id", upload.single("file"), updateDocument);
+router.post("/documents", uploadSingle("file"), uploadDocument);
+router.put("/documents/:id", uploadSingle("file"), updateDocument);
 router.delete("/documents/:id", deleteDocument);
 
 // Announcements

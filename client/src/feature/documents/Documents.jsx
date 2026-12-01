@@ -11,6 +11,7 @@ import { useNavigate } from "react-router-dom";
 import api from "../../api/axios";
 import { toast } from "sonner";
 import ResearchPaperView from "./ResearchPaperView";
+import { downloadFile } from "../../utils/downloadFile";
 
 const Documents = () => {
   const navigate = useNavigate();
@@ -47,11 +48,12 @@ const Documents = () => {
     );
   });
 
-  const downloadAdminDoc = (fileUrl, fileName) => {
-    const a = document.createElement("a");
-    a.href = fileUrl;
-    a.download = fileName;
-    a.click();
+  const downloadAdminDoc = async (fileUrl, fileName) => {
+    try {
+      await downloadFile(fileUrl, fileName);
+    } catch {
+      toast.error("Failed to download template");
+    }
   };
 
   return (

@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import { emailService } from "../utils/emailService.js";
+import { logServerError, publicErrorMessage } from "../utils/errorHandling.js";
 
 const refreshCookieOptions = () => ({
   httpOnly: true,
@@ -69,8 +70,11 @@ export const registerUser = async (req, res) => {
 
     res.status(201).json({ message: "User registered successfully" });
   } catch (err) {
-    console.error("Database Save Failed (registerUser):", err);
-    res.status(500).json({ message: "Server error", error: err.message });
+    logServerError("User registration failed", err);
+    res.status(500).json({
+      message: "Server error",
+      error: publicErrorMessage(err, "Request could not be completed"),
+    });
   }
 };
 
@@ -123,7 +127,11 @@ export const loginUser = async (req, res) => {
     });
 
   } catch (error) {
-    res.status(500).json({ message: "Server error", error: error.message });
+    logServerError("Login failed", error);
+    res.status(500).json({
+      message: "Server error",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -168,7 +176,11 @@ export const getPublicStats = async (req, res) => {
       approvalRate: approvalRate
     });
   } catch (error) {
-    res.status(500).json({ message: "Error fetching public stats", error: error.message });
+    logServerError("Public stats lookup failed", error);
+    res.status(500).json({
+      message: "Error fetching public stats",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 

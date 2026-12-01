@@ -1,6 +1,7 @@
 import Notification from "../models/Notification.js";
 import User from "../models/User.js";
 import { sendWorkflowEmail } from "./emailService.js";
+import { logServerError } from "./errorHandling.js";
 
 export const notifyProposalUsers = async ({ recipients, proposalId, type, title, message }) => {
   const recipientIds = [...new Set((recipients || []).map((recipient) => String(recipient?._id || recipient)).filter(Boolean))];
@@ -18,7 +19,7 @@ export const notifyProposalUsers = async ({ recipients, proposalId, type, title,
   ]);
 
   if (notificationResult.status === "rejected") {
-    console.error("In-app proposal notification delivery failed:", notificationResult.reason.message);
+    logServerError("In-app proposal notification delivery failed", notificationResult.reason);
   }
   if (userResult.status === "fulfilled") {
     void Promise.allSettled(userResult.value.map((user) => sendWorkflowEmail({
@@ -28,6 +29,6 @@ export const notifyProposalUsers = async ({ recipients, proposalId, type, title,
       proposalId,
     })));
   } else {
-    console.error("Could not load proposal notification recipients:", userResult.reason.message);
+      logServerError("Could not load proposal notification recipients", userResult.reason);
   }
 };

@@ -4,6 +4,9 @@ import Feedback from "../models/Feedback.js";
 import ContactQuery from "../models/ContactQuery.js";
 import Announcement from "../models/Announcement.js";
 import AppDocument from "../models/AppDocument.js";
+import { downloadPublicDocument } from "../controllers/publicDocumentController.js";
+import { serializeAppDocument } from "../utils/uploadStorage.js";
+import { logServerError } from "../utils/errorHandling.js";
 import dotenv from "dotenv";
 dotenv.config();
 
@@ -29,7 +32,7 @@ router.post("/feedbacks", async (req, res) => {
         await newFeedback.save();
         res.status(201).json({ message: "Feedback submitted successfully", feedback: newFeedback });
     } catch (error) {
-        console.error("Database Save Failed (feedbacks):", error);
+        logServerError("Feedback submission failed", error);
         res.status(500).json({ message: "Error submitting feedback" });
     }
 });
@@ -63,12 +66,12 @@ router.post("/contact", async (req, res) => {
         try {
             await transporter.sendMail(mailOptions);
         } catch(emailErr){
-            console.error("Email sending failed but query was saved:", emailErr);
+            logServerError("Contact email delivery failed", emailErr);
             // We won't block the actual saving process if email fails, UI should still say success
         }
         res.status(200).json({ message: "Your query has been submitted successfully." });
     } catch (error) {
-        console.error("Error handling contact:", error);
+        logServerError("Contact submission failed", error);
         res.status(500).json({ message: "Error processing your request" });
     }
 });
@@ -86,10 +89,12 @@ router.get("/documents", async (req, res) => {
     try {
         // Find public administrative and sample format documents
         const docs = await AppDocument.find().sort({ uploadDate: -1 });
-        res.json(docs);
+        res.json(docs.map(serializeAppDocument));
     } catch (error) {
         res.status(500).json({ message: "Error fetching documents" });
     }
 });
+
+router.get("/documents/:id/file", downloadPublicDocument);
 
 export default router;

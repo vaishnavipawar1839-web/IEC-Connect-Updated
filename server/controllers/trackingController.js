@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import { canAccessProposal, isAssignedReviewer } from "../utils/proposalAccess.js";
 import { getReviewProgress, transitionProposal } from "../utils/proposalWorkflow.js";
 import { notifyProposalUsers } from "../utils/proposalNotifications.js";
+import { logServerError, publicErrorMessage } from "../utils/errorHandling.js";
 
 const recommendationDecisions = {
   approve: "approved",
@@ -44,7 +45,11 @@ export const getProposalTracking = async (req, res) => {
       assignedReviewers: proposal.reviewers,
     });
   } catch (error) {
-    res.status(500).json({ message: "Failed to load proposal tracking", error: error.message });
+    logServerError("Proposal tracking lookup failed", error);
+    res.status(500).json({
+      message: "Failed to load proposal tracking",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -121,8 +126,9 @@ export const submitReviewerRecommendation = async (req, res) => {
       reviewProgress,
     });
   } catch (error) {
+    logServerError("Reviewer recommendation failed", error);
     res.status(error.statusCode || 500).json({
-      message: error.statusCode ? error.message : "Failed to submit recommendation",
+      message: publicErrorMessage(error, "Failed to submit recommendation"),
     });
   }
 };
@@ -183,8 +189,9 @@ export const submitFinalDecision = async (req, res) => {
       finalDecision: proposal.finalDecision,
     });
   } catch (error) {
+    logServerError("Final proposal decision failed", error);
     res.status(error.statusCode || 500).json({
-      message: error.statusCode ? error.message : "Failed to record final decision",
+      message: publicErrorMessage(error, "Failed to record final decision"),
     });
   }
 };
@@ -226,8 +233,9 @@ export const assignProposalReviewers = async (req, res) => {
 
     res.json({ message: "Reviewers assigned successfully", proposal });
   } catch (error) {
+    logServerError("Reviewer assignment failed", error);
     res.status(error.statusCode || 500).json({
-      message: error.statusCode ? error.message : "Failed to assign reviewers",
+      message: publicErrorMessage(error, "Failed to assign reviewers"),
     });
   }
 };

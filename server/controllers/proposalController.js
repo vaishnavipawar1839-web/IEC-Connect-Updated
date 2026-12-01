@@ -2,8 +2,6 @@ import Proposal from "../models/Proposal.js";
 import { getFeeInfo } from "./adminController.js";
 import Razorpay from "razorpay";
 import crypto from "crypto";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { unlink } from "node:fs/promises";
 import User from "../models/User.js";
 import {
@@ -16,16 +14,48 @@ import {
 import { initializeProposalHistory, transitionProposal } from "../utils/proposalWorkflow.js";
 import { notifyProposalUsers } from "../utils/proposalNotifications.js";
 import { submitReviewerRecommendation } from "./trackingController.js";
+import {
+  detectUploadType,
+  getLegacyUploadKey,
+  legacyUploadDirectory,
+  proposalUploadDirectory,
+  resolveStoredUpload,
+  safeDownloadName,
+  UnsupportedUploadContentError,
+  validateUploadContent,
+} from "../utils/uploadStorage.js";
+import { logServerError, publicErrorMessage } from "../utils/errorHandling.js";
 
 const researcherEditableStatuses = ["draft", "returned", "revision_required"];
 
-const proposalUploadDirectory = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../private_uploads/proposals"
-);
-
 const removeUploadedFile = async (file) => {
   if (file?.path) await unlink(file.path).catch(() => {});
+};
+
+const parseDataUrl = (value) => {
+  if (typeof value !== "string") return null;
+  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/]*={0,2})$/.exec(value);
+  if (!match || match[2].length % 4 !== 0) return null;
+  return { mimeType: match[1], buffer: Buffer.from(match[2], "base64") };
+};
+
+const isValidBase64 = (value) =>
+  typeof value === "string" &&
+  value.length % 4 === 0 &&
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value);
+
+const setPrivateFileHeaders = (res, fileName, mimeType, download) => {
+  const safeName = safeDownloadName(fileName, "proposal-document");
+  const encodedName = encodeURIComponent(safeName).replace(/['()*]/g, (character) =>
+    `%${character.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+  const inlinePdf = !download && mimeType === "application/pdf";
+  res.set({
+    "Cache-Control": "private, no-store",
+    "Content-Disposition": `${inlinePdf ? "inline" : "attachment"}; filename*=UTF-8''${encodedName}`,
+    "Content-Type": mimeType,
+    "X-Content-Type-Options": "nosniff",
+  });
 };
 
 const getUploadFailureMessage = (error) => {
@@ -51,29 +81,61 @@ const respondToProposalEditFailure = async (res, proposalId, researcherId, notFo
   return res.status(409).json({ message });
 };
 
-const sendProposalFile = (res, document, download = false) => {
+const sendProposalFile = async (res, document, download = false) => {
+  const fileName = document.fileName || "proposal-document";
+  let buffer;
+  let filePath;
+  let sourceMimeType = document.contentType;
+
   if (document.storageKey) {
-    const storageKey = path.basename(document.storageKey);
-    if (storageKey !== document.storageKey) {
-      return res.status(400).json({ message: "Invalid stored file reference" });
+    const legacyKey = getLegacyUploadKey(document.storageKey);
+    const storageKey = legacyKey || document.storageKey;
+    const roots = legacyKey
+      ? [legacyUploadDirectory]
+      : [proposalUploadDirectory, legacyUploadDirectory];
+    filePath = await resolveStoredUpload(storageKey, roots);
+    if (!filePath) return res.status(404).json({ message: "Stored file is missing" });
+  } else if (document.fileContent) {
+    if (!isValidBase64(document.fileContent)) {
+      return res.status(415).json({ message: "Stored document content is unsupported" });
     }
-    const response = res.type(document.contentType || "application/octet-stream");
-    if (download) response.attachment(document.fileName || "proposal-document");
-    return response.sendFile(path.join(proposalUploadDirectory, storageKey), (error) => {
-      if (error && !res.headersSent) {
-        res.status(404).json({ message: "Stored file is missing" });
-      }
+    buffer = Buffer.from(document.fileContent, "base64");
+  } else {
+    const legacyKey = getLegacyUploadKey(document.fileUrl);
+    if (legacyKey) {
+      filePath = await resolveStoredUpload(legacyKey, [legacyUploadDirectory]);
+      if (!filePath) return res.status(404).json({ message: "Stored file is missing" });
+    } else {
+      return res.status(404).json({ message: "Stored file is missing" });
+    }
+  }
+
+  const detected = await detectUploadType({ buffer, filePath, fileName });
+  if (!detected) {
+    return res.status(415).json({ message: "Stored document content is unsupported" });
+  }
+
+  try {
+    await validateUploadContent({
+      buffer,
+      path: filePath,
+      originalname: fileName,
+      mimetype: sourceMimeType || detected.mime,
     });
+  } catch (error) {
+    if (error instanceof UnsupportedUploadContentError) {
+      return res.status(415).json({ message: "Stored document content is unsupported" });
+    }
+    throw error;
   }
 
-  if (document.fileContent) {
-    const buffer = Buffer.from(document.fileContent, "base64");
-    res.type(document.contentType || "application/octet-stream");
-    if (download) res.attachment(document.fileName || "proposal-document");
-    return res.send(buffer);
-  }
-
-  return res.status(404).json({ message: "Stored file is missing" });
+  setPrivateFileHeaders(res, fileName, detected.mime, download);
+  if (buffer) return res.send(buffer);
+  return res.sendFile(filePath, (error) => {
+    if (error && !res.headersSent) {
+      res.status(404).json({ message: "Stored file is missing" });
+    }
+  });
 };
 
 export const saveDraft = async (req, res) => {
@@ -119,7 +181,11 @@ export const saveDraft = async (req, res) => {
 
     res.json(proposal);
   } catch (error) {
-    res.status(400).json({ message: "Failed to save draft", error: error.message });
+    logServerError("Proposal draft save failed", error);
+    res.status(400).json({
+      message: "Failed to save draft",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -190,7 +256,11 @@ export const submitProposal = async (req, res) => {
     });
     res.json({ message: "Proposal submitted", proposal });
   } catch (error) {
-    res.status(error.statusCode || 500).json({ message: "Server error", error: error.message });
+    logServerError("Proposal submission failed", error);
+    res.status(error.statusCode || 500).json({
+      message: "Server error",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -234,7 +304,7 @@ export const uploadPaymentProof = async (req, res) => {
     });
   } catch (error) {
     await removeUploadedFile(req.file);
-    console.error("Upload error:", error);
+    logServerError("Proposal payment-proof upload failed", error);
     res.status(error.statusCode || 500).json({ message: getUploadFailureMessage(error) });
   }
 };
@@ -255,20 +325,33 @@ export const downloadPaymentProof = async (req, res) => {
       return sendProposalFile(res, document);
     }
 
-    const dataUrl = proposal.paymentProofUrl;
-    const matches = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-    if (!matches) {
+    const legacyKey = getLegacyUploadKey(proposal.paymentProofUrl);
+    if (legacyKey) {
+      return await sendProposalFile(res, {
+        fileName: legacyKey.split(/[\\/]/).pop(),
+        storageKey: legacyKey,
+      });
+    }
+    const dataUrl = parseDataUrl(proposal.paymentProofUrl);
+    if (!dataUrl) {
       return res.status(404).json({ message: "Payment proof file not found" });
     }
-
-    const contentType = matches[1];
-    const base64Data = matches[2];
-    const buffer = Buffer.from(base64Data, "base64");
-
-    res.setHeader("Content-Type", contentType);
-    res.send(buffer);
+    const extensionByMimeType = {
+      "application/pdf": ".pdf",
+      "application/msword": ".doc",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+      "image/jpeg": ".jpg",
+      "image/png": ".png",
+      "image/webp": ".webp",
+    };
+    return await sendProposalFile(res, {
+      fileName: `payment-proof${extensionByMimeType[dataUrl.mimeType] || ""}`,
+      fileContent: dataUrl.buffer.toString("base64"),
+      contentType: dataUrl.mimeType,
+    });
   } catch (error) {
-    res.status(500).json({ message: "Failed to load payment proof", error: error.message });
+    console.error("Payment proof download failed:", error.name || "unknown");
+    res.status(500).json({ message: "Failed to load payment proof" });
   }
 };
 
@@ -331,7 +414,7 @@ export const uploadDocument = async (req, res) => {
     });
   } catch (error) {
     await removeUploadedFile(req.file);
-    console.error("Upload error:", error);
+    logServerError("Proposal document upload failed", error);
     res.status(error.statusCode || 500).json({ message: getUploadFailureMessage(error) });
   }
 };
@@ -350,7 +433,11 @@ export const getProposalById = async (req, res) => {
 
     res.json(proposal);
   } catch (error) {
-    res.status(error.statusCode || 500).json({ message: "Server error", error: error.message });
+    logServerError("Proposal lookup failed", error);
+    res.status(error.statusCode || 500).json({
+      message: "Server error",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -364,9 +451,13 @@ export const downloadDocuments = async (req, res) => {
       return res.status(403).json({ message: "You cannot access these documents" });
     }
 
-    return sendProposalFile(res, proposal.documents[0], true);
+    return await sendProposalFile(res, proposal.documents[0], true);
   } catch (error) {
-    res.status(500).json({ message: "Download failed", error: error.message });
+    logServerError("Proposal document download failed", error);
+    res.status(500).json({
+      message: "Download failed",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -380,9 +471,13 @@ export const downloadProposalFile = async (req, res) => {
 
     const document = proposal.documents.id(req.params.fileId);
     if (!document) return res.status(404).json({ message: "Document not found" });
-    return sendProposalFile(res, document);
+    return await sendProposalFile(res, document);
   } catch (error) {
-    res.status(500).json({ message: "Failed to load document", error: error.message });
+    logServerError("Proposal file download failed", error);
+    res.status(500).json({
+      message: "Failed to load document",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -415,7 +510,11 @@ export const updateProposal = async (req, res) => {
     }
     res.json(proposal);
   } catch (error) {
-    res.status(400).json({ message: "Failed to update", error: error.message });
+    logServerError("Proposal update failed", error);
+    res.status(400).json({
+      message: "Failed to update",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -450,7 +549,11 @@ export const resubmitProposal = async (req, res) => {
     });
     res.json({ message: "Proposal resubmitted", proposal });
   } catch (error) {
-    res.status(500).json({ message: "Server error", error: error.message });
+    logServerError("Proposal resubmission failed", error);
+    res.status(500).json({
+      message: "Server error",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -469,7 +572,11 @@ export const getProposalForReview = async (req, res) => {
 
     res.json(proposal);
   } catch (error) {
-    res.status(500).json({ message: "Failed to fetch proposal", error: error.message });
+    logServerError("Reviewer proposal lookup failed", error);
+    res.status(500).json({
+      message: "Failed to fetch proposal",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -509,7 +616,11 @@ export const withdrawProposal = async (req, res) => {
 
     res.json({ message: "Proposal withdrawn successfully", proposal });
   } catch (error) {
-    res.status(error.statusCode || 500).json({ message: "Failed to withdraw proposal", error: error.message });
+    logServerError("Proposal withdrawal failed", error);
+    res.status(error.statusCode || 500).json({
+      message: "Failed to withdraw proposal",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -555,7 +666,11 @@ export const createRazorpayOrder = async (req, res) => {
 
     res.json(order);
   } catch (error) {
-    res.status(500).json({ message: "Razorpay order creation failed", error: error.message });
+    logServerError("Payment order creation failed", error);
+    res.status(500).json({
+      message: "Razorpay order creation failed",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };
 
@@ -632,6 +747,10 @@ export const verifyRazorpayPayment = async (req, res) => {
       res.status(400).json({ message: "Invalid payment signature" });
     }
   } catch (error) {
-    res.status(500).json({ message: "Payment verification failed", error: error.message });
+    logServerError("Payment verification failed", error);
+    res.status(500).json({
+      message: "Payment verification failed",
+      error: publicErrorMessage(error, "Request could not be completed"),
+    });
   }
 };

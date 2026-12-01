@@ -27,6 +27,7 @@ import {
   SectionFForm,
 } from "../proposals/forms/Forms";
 import ResearchPaperView from "./ResearchPaperView";
+import { getDownloadFileName, saveBlob } from "@/utils/downloadFile";
 
 export default function DocumentDetail() {
   const { id } = useParams();
@@ -126,11 +127,21 @@ export default function DocumentDetail() {
     }
   }, [id, navigate, reset]);
 
-  const handleDownload = () => {
-    window.open(
-      `${import.meta.env.VITE_API_BASE_URL}/proposals/${id}/download`,
-      "_blank"
-    );
+  const handleDownload = async () => {
+    try {
+      const response = await api.get(`/proposals/${id}/download`, {
+        responseType: "blob",
+      });
+      saveBlob(
+        response.data,
+        getDownloadFileName(
+          response.headers["content-disposition"],
+          `proposal-${id}`
+        )
+      );
+    } catch {
+      toast.error("Failed to download proposal document");
+    }
   };
 
   const getStatusColor = (status) => {

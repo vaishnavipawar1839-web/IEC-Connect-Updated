@@ -4,6 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { unlink } from "node:fs/promises";
+import {
+  UnsupportedUploadContentError,
+  validateUploadContent,
+} from "../utils/uploadStorage.js";
 
 const storage = multer.memoryStorage(); // Keeps file in RAM as buffer (no disk)
 const proposalUploadDirectory = path.resolve(
@@ -35,13 +40,44 @@ export const upload = multer({
   fileFilter,
 });
 
-const uploadErrorHandler = (uploader, fieldName) => (req, res, next) => {
-  uploader.single(fieldName)(req, res, (error) => {
-    if (!error) return next();
-    if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
-      return res.status(413).json({ message: "File exceeds the 10 MB upload limit" });
+const removeUploadedFile = async (file) => {
+  if (!file?.path) return;
+  try {
+    await unlink(file.path);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+};
+
+const uploadErrorHandler = (uploader, fieldName, maxSizeMb) => (req, res, next) => {
+  uploader.single(fieldName)(req, res, async (error) => {
+    if (error) {
+      if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+        return res.status(413).json({ message: `File exceeds the ${maxSizeMb} MB upload limit` });
+      }
+      return res.status(400).json({ message: "Invalid or unsupported uploaded file" });
     }
-    return res.status(400).json({ message: error.message || "Invalid uploaded file" });
+
+    if (req.file) {
+      try {
+        await validateUploadContent(req.file);
+      } catch (validationError) {
+        try {
+          await removeUploadedFile(req.file);
+        } catch (cleanupError) {
+          console.error("Rejected upload cleanup failed:", cleanupError.code || "unknown");
+          return res.status(500).json({ message: "Unable to safely process uploaded file" });
+        }
+        if (!(validationError instanceof UnsupportedUploadContentError)) {
+          console.error("Uploaded file validation failed:", validationError.code || "unknown");
+          return res.status(500).json({ message: "Unable to safely process uploaded file" });
+        }
+        return res.status(400).json({
+          message: "Uploaded file contents do not match a supported document type",
+        });
+      }
+    }
+    return next();
   });
 };
 
@@ -56,5 +92,6 @@ const proposalUploader = multer({
   fileFilter,
 });
 
-export const uploadSingle = (fieldName = "file") => uploadErrorHandler(upload, fieldName);
-export const uploadProposalSingle = (fieldName = "file") => uploadErrorHandler(proposalUploader, fieldName);
+export const uploadSingle = (fieldName = "file") => uploadErrorHandler(upload, fieldName, 50);
+export const uploadProposalSingle = (fieldName = "file") =>
+  uploadErrorHandler(proposalUploader, fieldName, 10);

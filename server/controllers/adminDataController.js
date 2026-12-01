@@ -1,6 +1,7 @@
 import AppDocument from "../models/AppDocument.js";
 import Announcement from "../models/Announcement.js";
 import ContactQuery from "../models/ContactQuery.js";
+import { serializeAppDocument } from "../utils/uploadStorage.js";
 
 // -- Documents --
 export const getDocuments = async (req, res) => {
@@ -10,7 +11,7 @@ export const getDocuments = async (req, res) => {
     // However, the frontend might need it to download. We'll send it all for simplicity, 
     // or maybe we should omit `fileUrl` in the list and only fetch it when requested?
     // Let's just send all since there might not be many.
-    res.json(docs);
+    res.json(docs.map(serializeAppDocument));
   } catch (error) {
     res.status(500).json({ message: "Error fetching documents" });
   }
@@ -34,7 +35,10 @@ export const uploadDocument = async (req, res) => {
       doc.fileName = fileName;
       doc.uploadDate = new Date();
       await doc.save();
-      res.status(200).json({ message: "Document updated successfully", doc });
+      res.status(200).json({
+        message: "Document updated successfully",
+        doc: serializeAppDocument(doc),
+      });
     } else {
       // Create new
       doc = new AppDocument({
@@ -46,10 +50,14 @@ export const uploadDocument = async (req, res) => {
         description: `Official document for ${subCategory}`
       });
       await doc.save();
-      res.status(201).json({ message: "Document uploaded successfully", doc });
+      res.status(201).json({
+        message: "Document uploaded successfully",
+        doc: serializeAppDocument(doc),
+      });
     }
   } catch (error) {
-    res.status(500).json({ message: "Error uploading document", error: error.message });
+    console.error("Admin document upload failed:", error.name || "unknown");
+    res.status(500).json({ message: "Error uploading document" });
   }
 };
 
@@ -67,7 +75,7 @@ export const updateDocument = async (req, res) => {
     const doc = await AppDocument.findByIdAndUpdate(req.params.id, updateData, { new: true });
     if (!doc) return res.status(404).json({ message: "Document not found" });
 
-    res.json({ message: "Document updated successfully", doc });
+    res.json({ message: "Document updated successfully", doc: serializeAppDocument(doc) });
   } catch (error) {
     res.status(500).json({ message: "Error updating document" });
   }
