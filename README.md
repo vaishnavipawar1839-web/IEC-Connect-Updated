@@ -68,11 +68,13 @@ Copy `server/.env.example` to `server/.env` for local development and fill in th
 
 For Gmail delivery, set `EMAIL_USER` to the sender account's full Gmail address and `EMAIL_PASS` to that account's Google App Password (not its regular sign-in password). Enable two-step verification and create the App Password through the Google account security settings. If organizational policy prevents App Passwords, use an approved SMTP relay and update the transport configuration rather than placing credentials in source.
 
-Password recovery supports Admin, Scrutiny, and Researcher accounts. Staff destinations are looked up by role and must resolve to one account; Researcher destinations require a unique email match with the `researcher` role. Previewed addresses are masked and reset requests use generic responses. Preview requests have a separate limit of 10 per role/IP per 15 minutes, email sends 5 per role/IP, token validation 10 per IP, and password resets 5 per IP. The default limiter store is process-local; multi-instance deployments need a shared store. Reset links use `APP_URL`, falling back to `ALLOWED_ORIGIN`.
+Password recovery supports Admin, Scrutiny, and Researcher accounts. Staff destinations are looked up by role and must resolve to one account; Researcher destinations require a unique email match with the `researcher` role. Previewed addresses are masked and reset requests use generic responses. Preview requests have a separate limit of 10 per role/IP per 15 minutes, email sends 5 per role/IP, token validation 10 per IP, and password resets 5 per IP. Reset links use `APP_URL`, falling back to `ALLOWED_ORIGIN`.
 
-Login attempts are limited independently from password recovery: by default, failed attempts are limited to 30 per IP and 5 per normalized email/IP pair per 15 minutes. Configure these with `LOGIN_RATE_LIMIT_WINDOW_MS`, `LOGIN_RATE_LIMIT_IP_MAX`, and `LOGIN_RATE_LIMIT_ACCOUNT_MAX`. Successful logins do not count toward the limits. `TRUST_PROXY_HOPS` defaults to `0`; set it only to the exact number of trusted reverse-proxy hops when direct access to the application server is restricted. Do not set it to `true`. Login and recovery limits use process-local stores, so multi-instance deployments require a shared limiter store for cross-instance enforcement.
+Login attempts are limited independently from password recovery: by default, failed attempts are limited to 30 per IP and 5 per normalized email/IP pair per 15 minutes. Configure these with `LOGIN_RATE_LIMIT_WINDOW_MS`, `LOGIN_RATE_LIMIT_IP_MAX`, and `LOGIN_RATE_LIMIT_ACCOUNT_MAX`. Successful logins do not count toward the limits. The default counters are process-local and support a single backend instance only; production logs a warning when this mode is active. Set `RATE_LIMIT_SHARED_MONGODB=true` only after verifying every backend instance uses the same MongoDB database and its application user can create the unique and TTL indexes on `iecRateLimitCounters`. MongoDB mode uses atomic expiring counters and fails closed if the store cannot be initialized or accessed. `TRUST_PROXY_HOPS` defaults to `0`; set it only to the exact number of trusted reverse-proxy hops when direct access to the application server is restricted. Do not set it to `true`.
 
-The API uses Helmet security headers and a CSP that permits the configured frontend to display PDF responses. HSTS is left to the HTTPS-terminating deployment proxy; enable it there only when the domain and relevant subdomains are served exclusively over HTTPS.
+Access and refresh JWTs are stored only in HttpOnly cookies. The browser obtains a CSRF token from `GET /api/users/csrf-token`; Axios attaches it to state-changing requests. Configure `ALLOWED_ORIGINS` as a comma-separated exact origin allowlist (and `ALLOWED_ORIGIN` as the primary frontend origin). Production requires HTTPS origins and rejects requests that are not reported as HTTPS by Express. If a TLS-terminating proxy is used, configure `TRUST_PROXY_HOPS` to its verified hop count. `AUTH_COOKIE_SAME_SITE` defaults to `lax`; use `none` only for a confirmed cross-site frontend/API deployment, which requires production HTTPS. `ENABLE_HSTS` defaults to `false`; enable it only after confirming that the domain is always served over HTTPS. HSTS is sent only on requests Express recognizes as HTTPS, without `includeSubDomains` or preload.
+
+The API uses Helmet security headers and a CSP that permits configured frontend origins to display PDF responses. Production deployment must provide its actual HTTPS frontend origin(s) and verified proxy-hop count; those values cannot be inferred from this repository.
 
 ### 🔐 Initial Staff Provisioning
 The application has no public admin or scrutiny registration route. To provision the initial accounts, inspect the target MongoDB database and run `npm run provision:staff` from `server`. The script requests account profile details, hides password input, hashes passwords with the existing bcrypt implementation, refuses duplicate accounts, and requires explicit confirmation showing the target database and normalized emails. It uses a transaction when supported and verified rollback otherwise. Do not pass passwords as command-line arguments or commit environment files.
@@ -86,11 +88,10 @@ npm install
 npm run dev
 
 ## 🔐 Authentication Flow
-1. User registers/logs in  
-2. Server generates JWT token  
-3. Token is stored in frontend  
-4. Token sent with every request  
-5. Backend validates token and role  
+1. User registers/logs in
+2. Server sets short-lived access and refresh JWTs in HttpOnly cookies
+3. Frontend sends cookies and a CSRF token with requests
+4. Backend validates the access cookie and role
 
 ## 🔄 Workflow
 1. Researcher submits; researcher and admin receive email and in-app notification.

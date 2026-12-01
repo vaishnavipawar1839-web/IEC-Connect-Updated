@@ -17,6 +17,7 @@ const userSchema = new mongoose.Schema(
       default: "researcher"
     },
     shortCode: { type: String, unique: true, sparse: true },
+    sessionVersion: { type: Number, default: 0 },
     resetPasswordToken: { type: String },
     resetPasswordExpires: { type: Date }
   },

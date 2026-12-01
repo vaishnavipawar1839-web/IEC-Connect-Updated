@@ -39,8 +39,18 @@ router.post("/feedbacks", async (req, res) => {
 
 router.post("/contact", async (req, res) => {
     try {
-        const { name, email, message } = req.body;
-        if (!name || !email || !message) {
+        const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+        const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
+        const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+        if (
+            !name ||
+            name.length > 120 ||
+            /[\r\n]/.test(name) ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+            email.length > 254 ||
+            !message ||
+            message.length > 10_000
+        ) {
             return res.status(400).json({ message: "All fields are required" });
         }
 
@@ -57,7 +67,8 @@ router.post("/contact", async (req, res) => {
         });
 
         const mailOptions = {
-            from: email,
+            from: `IEC Connect <${process.env.EMAIL_USER}>`,
+            replyTo: { name, address: email },
             to: process.env.EMAIL_USER,
             subject: `New Contact Message from ${name}`,
             text: `From: ${name} (${email})\n\nMessage:\n${message}`,

@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import userRoutes from "../routes/userRoutes.js";
+import { createUserRouter } from "../routes/userRoutes.js";
 import User from "../models/User.js";
+import { MemoryRateLimitStore } from "../middleware/sharedRateLimit.js";
 
 test("recovery operations and roles have independent rate limits", async (t) => {
   const originalFind = User.find;
@@ -20,7 +21,7 @@ test("recovery operations and roles have independent rate limits", async (t) => 
 
   const app = express();
   app.use(express.json());
-  app.use("/users", userRoutes);
+  app.use("/users", createUserRouter(new MemoryRateLimitStore()));
   const server = app.listen(0);
   t.after(() => {
     User.find = originalFind;

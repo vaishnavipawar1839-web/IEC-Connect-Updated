@@ -163,6 +163,27 @@ test("unauthorized proposal users cannot retrieve a document by its file referen
   assert.equal(sendFileCalled, false);
 });
 
+test("reviewers cannot download proposal files after review is complete", async (t) => {
+  const originalFindById = Proposal.findById;
+  const document = { fileName: "private.pdf", storageKey: "private.pdf" };
+  Proposal.findById = async () => ({
+    status: "admin_decision_pending",
+    researcher: "owner-id",
+    reviewers: ["reviewer-id"],
+    documents: { id: () => document },
+  });
+  t.after(() => { Proposal.findById = originalFindById; });
+
+  const response = responseStub();
+  await downloadProposalFile({
+    params: { id: "proposal-id", fileId: "document-id" },
+    user: { id: "reviewer-id", role: "reviewer" },
+  }, response);
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(response.filePath, undefined);
+});
+
 test("proposal owner can retrieve a referenced file from private storage", async (t) => {
   const privateDirectory = fileURLToPath(new URL("../private_uploads/proposals/", import.meta.url));
   await mkdir(privateDirectory, { recursive: true });

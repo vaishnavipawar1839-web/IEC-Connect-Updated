@@ -44,7 +44,7 @@ export default function Register() {
   useEffect(() => {
     api.get("/users/stats")
       .then(res => setStats(res.data))
-      .catch(err => console.error("Failed to fetch stats", err));
+      .catch(err => console.error("Failed to fetch stats", err.response?.status || "network error"));
   }, []);
 
   const handleChange = (name, value) => {

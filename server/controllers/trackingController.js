@@ -1,7 +1,11 @@
 import Proposal from "../models/Proposal.js";
 import User from "../models/User.js";
 import mongoose from "mongoose";
-import { canAccessProposal, isAssignedReviewer } from "../utils/proposalAccess.js";
+import {
+  canAccessProposal,
+  isAssignedReviewer,
+  toProposalForUser,
+} from "../utils/proposalAccess.js";
 import { getReviewProgress, transitionProposal } from "../utils/proposalWorkflow.js";
 import { notifyProposalUsers } from "../utils/proposalNotifications.js";
 import { logServerError, publicErrorMessage } from "../utils/errorHandling.js";
@@ -10,6 +14,11 @@ const recommendationDecisions = {
   approve: "approved",
   request_revision: "revision_required",
   reject: "rejected",
+};
+
+const getVisibleReviewProgress = (proposal, user) => {
+  const progress = getReviewProgress(proposal);
+  return user.role === "admin" ? progress : { ...progress, pending: [] };
 };
 
 export const getProposalTracking = async (req, res) => {
@@ -24,25 +33,37 @@ export const getProposalTracking = async (req, res) => {
       return res.status(403).json({ message: "You cannot access this proposal timeline" });
     }
 
-    const statusHistory = proposal.statusHistory?.length
-      ? proposal.statusHistory
+    const safeProposal = toProposalForUser(proposal, req.user);
+    if (!safeProposal) {
+      return res.status(403).json({ message: "You cannot access this proposal timeline" });
+    }
+    if (safeProposal.reviewerRecordOnly) {
+      return res.json({
+        proposalId: safeProposal._id,
+        reviewerRecordOnly: true,
+        reviewRecords: safeProposal.reviewRecords,
+      });
+    }
+
+    const statusHistory = safeProposal.statusHistory?.length
+      ? safeProposal.statusHistory
       : [{
         from: null,
-        to: proposal.status,
+        to: safeProposal.status,
         actor: null,
         reason: "Current status before tracking history was enabled",
-        createdAt: proposal.updatedAt || proposal.createdAt,
+        createdAt: safeProposal.updatedAt || safeProposal.createdAt,
       }];
 
     res.json({
-      proposalId: proposal._id,
-      status: proposal.status,
-      reviewCycle: proposal.reviewCycle || 1,
+      proposalId: safeProposal._id,
+      status: safeProposal.status,
+      reviewCycle: safeProposal.reviewCycle || 1,
       statusHistory,
-      reviewRecords: proposal.reviewRecords,
-      reviewProgress: getReviewProgress(proposal),
-      finalDecision: proposal.finalDecision,
-      assignedReviewers: proposal.reviewers,
+      reviewRecords: safeProposal.reviewRecords,
+      reviewProgress: getVisibleReviewProgress(proposal, req.user),
+      finalDecision: safeProposal.finalDecision,
+      assignedReviewers: safeProposal.reviewers,
     });
   } catch (error) {
     logServerError("Proposal tracking lookup failed", error);
@@ -123,7 +144,7 @@ export const submitReviewerRecommendation = async (req, res) => {
         ? "All recommendations are in; proposal is awaiting the admin decision"
         : "Recommendation submitted",
       status: proposal.status,
-      reviewProgress,
+      reviewProgress: getVisibleReviewProgress(proposal, req.user),
     });
   } catch (error) {
     logServerError("Reviewer recommendation failed", error);

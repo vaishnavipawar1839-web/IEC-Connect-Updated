@@ -3,6 +3,7 @@ import User from "../models/User.js";
 import { transitionProposal } from "../utils/proposalWorkflow.js";
 import { notifyProposalUsers } from "../utils/proposalNotifications.js";
 import { logServerError, publicErrorMessage } from "../utils/errorHandling.js";
+import { toProposalForUser } from "../utils/proposalAccess.js";
 
 /* ================= GET SCRUTINY DASHBOARD ================= */
 export const getScrutinyDashboard = async (req, res) => {
@@ -90,7 +91,10 @@ export const scrutinyAction = async (req, res) => {
                 message: `${proposal.title || "Your proposal"} needs revision before it can continue. Reason: ${comments || "Please review the SRC feedback."}`,
             });
         }
-        res.json({ message: "Action submitted successfully", proposal });
+        res.json({
+            message: "Action submitted successfully",
+            proposal: toProposalForUser(proposal, req.user),
+        });
 
     } catch (error) {
         logServerError("Scrutiny action failed", error);

@@ -28,7 +28,7 @@ export default function ContactAndFeedback() {
             const res = await api.get("/public/feedbacks");
             setFeedbacks(res.data);
         } catch (error) {
-            console.error("Error fetching feedbacks", error);
+            console.error("Feedback lookup failed", error.response?.status || "network error");
         } finally {
             setLoadingFeedbacks(false);
         }

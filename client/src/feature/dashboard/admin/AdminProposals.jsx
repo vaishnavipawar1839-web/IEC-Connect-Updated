@@ -39,20 +39,16 @@ import {
 
 async function openPaymentProof(proposalId) {
   try {
-    const token = localStorage.getItem("token");
-    const res = await fetch(
-      `${import.meta.env.VITE_API_BASE_URL}/proposals/${proposalId}/payment-proof`,
-      { headers: { Authorization: `Bearer ${token}` } }
-    );
-
-    if (!res.ok) throw new Error("Could not load receipt");
-    const blob = await res.blob();
+    const res = await api.get(`/proposals/${proposalId}/payment-proof`, {
+      responseType: "blob",
+    });
+    const blob = res.data;
     const blobUrl = URL.createObjectURL(blob);
     const win = window.open(blobUrl, "_blank");
     // Revoke after the tab has had a chance to load
     if (win) setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
   } catch (err) {
-    console.error(err);
+    console.error("Payment proof load failed", err.response?.status || "network error");
     alert("Failed to open payment receipt. Please try again.");
   }
 }

@@ -58,6 +58,11 @@ export default function DocumentDetail() {
       try {
         const res = await api.get(`/proposals/${id}`);
         const data = { ...res.data };
+        if (data.reviewerRecordOnly) {
+          setProposal(data);
+          setTracking(null);
+          return;
+        }
         
         // Ensure standard objects exist for react-hook-form
         if (!data.sectionA) data.sectionA = {};
@@ -114,7 +119,7 @@ export default function DocumentDetail() {
         const trackingResponse = await getProposalTracking(id).catch(() => null);
         setTracking(trackingResponse?.data || null);
       } catch (error) {
-        console.error("Fetch Error:", error);
+        console.error("Proposal detail load failed", error.response?.status || "network error");
         toast.error("Failed to load proposal details");
         navigate("/dashboard");
       } finally {
@@ -201,19 +206,15 @@ export default function DocumentDetail() {
 
   const openPaymentProof = async () => {
     try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(
-        `${import.meta.env.VITE_API_BASE_URL}/proposals/${id}/payment-proof`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-
-      if (!res.ok) throw new Error("Could not load receipt");
-      const blob = await res.blob();
+      const res = await api.get(`/proposals/${id}/payment-proof`, {
+        responseType: "blob",
+      });
+      const blob = res.data;
       const blobUrl = URL.createObjectURL(blob);
       const win = window.open(blobUrl, "_blank");
       if (win) setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
     } catch (err) {
-      console.error(err);
+      console.error("Payment proof load failed", err.response?.status || "network error");
       toast.error("Failed to open payment receipt. Please try again.");
     }
   };
@@ -276,6 +277,42 @@ export default function DocumentDetail() {
     return (
       <div className="flex h-screen items-center justify-center text-slate-500">
         Loading proposal details...
+      </div>
+    );
+  }
+
+  if (proposal?.reviewerRecordOnly) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-6 p-6">
+        <Button variant="ghost" onClick={() => navigate("/dashboard")}>
+          <ArrowLeft className="mr-2 h-4 w-4" /> Back to Dashboard
+        </Button>
+        <Card>
+          <CardHeader>
+            <CardTitle>Your Review Record</CardTitle>
+            <p className="text-sm text-slate-600">{proposal.title}</p>
+            <Badge className={getStatusColor(proposal.status)}>
+              {proposal.status.replace(/_/g, " ").toUpperCase()}
+            </Badge>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {(proposal.reviewRecords || []).map((review) => (
+              <div key={review._id || `${review.cycle}-${review.submittedAt}`} className="rounded-md border p-4">
+                <p className="font-medium capitalize">
+                  {review.recommendation.replace(/_/g, " ")}
+                </p>
+                <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
+                  {review.comments}
+                </p>
+                {review.submittedAt && (
+                  <p className="mt-2 text-xs text-slate-500">
+                    Submitted {new Date(review.submittedAt).toLocaleString()}
+                  </p>
+                )}
+              </div>
+            ))}
+          </CardContent>
+        </Card>
       </div>
     );
   }

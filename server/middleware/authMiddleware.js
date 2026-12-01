@@ -1,16 +1,17 @@
 import jwt from "jsonwebtoken";
+import { ACCESS_COOKIE } from "../utils/authCookies.js";
 
 export const authenticate = (req, res, next) => {
-  const authHeader = req.headers.authorization;
-
-  if (!authHeader?.startsWith("Bearer ")) {
+  const token = req.cookies?.[ACCESS_COOKIE];
+  if (!token) {
     return res.status(401).json({ message: "Unauthorized" });
   }
 
-  const token = authHeader.split(" ")[1];
-
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });
+    if (decoded.tokenUse !== "access") {
+      return res.status(401).json({ message: "Invalid or expired token" });
+    }
     req.user = decoded;
     next();
   } catch (err) {
@@ -19,13 +20,13 @@ export const authenticate = (req, res, next) => {
 };
 
 export const optionalAuthenticate = (req, res, next) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader?.startsWith("Bearer ")) {
+  const token = req.cookies?.[ACCESS_COOKIE];
+  if (!token) {
     return next();
   }
-  const token = authHeader.split(" ")[1];
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });
+    if (decoded.tokenUse !== "access") return next();
     req.user = decoded;
     next();
   } catch (err) {

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { NavLink, useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import api from "../../api/axios";
+import { toast } from "sonner";
 
 const linkClass =
   "block py-2 px-3 text-[#7c73a0] hover:text-[#8b7cf6] transition-colors text-sm font-medium rounded-lg hover:bg-[#f0eeff]";
@@ -47,7 +48,10 @@ export default function Navbar() {
   }, [status]);
 
   const handleLogout = async () => {
-    await logout();
+    if (!(await logout())) {
+      toast.error("Could not sign out. Please try again.");
+      return;
+    }
     setOpen(false);
     setNotifications([]);
     setUnreadCount(0);

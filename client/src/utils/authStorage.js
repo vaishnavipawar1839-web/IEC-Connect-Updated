@@ -3,7 +3,13 @@ export const getAuthStorage = () => {
 };
 
 export const clearAuthStorage = () => {
-  localStorage.removeItem("token");
-  localStorage.removeItem("user");
-  localStorage.removeItem("userRole");
+  try {
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    localStorage.removeItem("userRole");
+    return true;
+  } catch (error) {
+    console.warn("Could not clear legacy authentication storage", error.name || "unknown");
+    return false;
+  }
 };

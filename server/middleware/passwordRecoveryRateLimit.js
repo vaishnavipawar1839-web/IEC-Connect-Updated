@@ -1,4 +1,8 @@
-import { ipKeyGenerator, rateLimit } from "express-rate-limit";
+import { ipKeyGenerator } from "express-rate-limit";
+import {
+  createSharedRateLimiter,
+  sharedRateLimitStore,
+} from "./sharedRateLimit.js";
 
 const WINDOW_MS = 15 * 60 * 1000;
 const RECOVERY_ROLES = new Set(["admin", "scrutiny", "researcher"]);
@@ -6,12 +10,12 @@ const RATE_LIMIT_MESSAGE = {
   message: "Too many password recovery attempts. Please try again later.",
 };
 
-const createLimiter = ({ limit, roleScoped = false }) =>
-  rateLimit({
+const createLimiter = ({ limit, namespace, store, roleScoped = false }) =>
+  createSharedRateLimiter({
+    store,
+    namespace,
     windowMs: WINDOW_MS,
     limit,
-    standardHeaders: "draft-8",
-    legacyHeaders: false,
     message: RATE_LIMIT_MESSAGE,
     keyGenerator: (req) => {
       const ipKey = ipKeyGenerator(req.ip);
@@ -27,17 +31,36 @@ export const createPasswordRecoveryRateLimits = ({
   sendLimit = 5,
   validationLimit = 10,
   resetLimit = 5,
+  store = sharedRateLimitStore,
 } = {}) => {
-  const previewLimiter = createLimiter({ limit: previewLimit, roleScoped: true });
-  const sendLimiter = createLimiter({ limit: sendLimit, roleScoped: true });
+  const previewLimiter = createLimiter({
+    limit: previewLimit,
+    namespace: "password-recovery-preview",
+    roleScoped: true,
+    store,
+  });
+  const sendLimiter = createLimiter({
+    limit: sendLimit,
+    namespace: "password-recovery-send",
+    roleScoped: true,
+    store,
+  });
 
   return {
     forgotPassword(req, res, next) {
       const limiter = req.body?.action === "preview" ? previewLimiter : sendLimiter;
       return limiter(req, res, next);
     },
-    validateResetToken: createLimiter({ limit: validationLimit }),
-    resetPassword: createLimiter({ limit: resetLimit }),
+    validateResetToken: createLimiter({
+      limit: validationLimit,
+      namespace: "password-recovery-validation",
+      store,
+    }),
+    resetPassword: createLimiter({
+      limit: resetLimit,
+      namespace: "password-recovery-reset",
+      store,
+    }),
   };
 };
 

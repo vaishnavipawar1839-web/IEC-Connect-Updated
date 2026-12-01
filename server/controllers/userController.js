@@ -5,13 +5,16 @@ import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import { emailService } from "../utils/emailService.js";
 import { logServerError, publicErrorMessage } from "../utils/errorHandling.js";
+import {
+  ACCESS_COOKIE,
+  ACCESS_COOKIE_MAX_AGE,
+  REFRESH_COOKIE,
+  REFRESH_COOKIE_MAX_AGE,
+  authCookieOptions,
+  clearAuthCookies,
+} from "../utils/authCookies.js";
 
-const refreshCookieOptions = () => ({
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-  path: "/",
-});
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync(crypto.randomBytes(32).toString("hex"), 10);
 
 export const registerUser = async (req, res) => {
   try {
@@ -84,40 +87,37 @@ export const loginUser = async (req, res) => {
     const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
 
     const user = await User.findOne({ email: normalizedEmail });
-    if (!user) return res.status(400).json({ message: "Invalid email or password" });
-
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) return res.status(400).json({ message: "Invalid email or password" });
+    const candidatePassword = typeof password === "string" ? password : "";
+    const isMatch = await bcrypt.compare(
+      candidatePassword,
+      user?.password || DUMMY_PASSWORD_HASH
+    );
+    if (!user || !isMatch) {
+      return res.status(400).json({ message: "Invalid email or password" });
+    }
     if (requestedRole && requestedRole !== user.role) {
-      return res.status(403).json({
-        message: `This account is registered as ${user.role}. Select that role to sign in.`,
-      });
+      return res.status(400).json({ message: "Invalid email or password" });
     }
 
     // 🔑 Access token (short lived)
     const accessToken = jwt.sign(
-      { id: user._id, role: user.role },
+      { id: user._id, role: user.role, tokenUse: "access" },
       process.env.JWT_SECRET,
       { expiresIn: "15m" }
     );
 
     // 🔁 Refresh token (long lived)
     const refreshToken = jwt.sign(
-      { id: user._id },
+      { id: user._id, sessionVersion: user.sessionVersion || 0, tokenUse: "refresh" },
       process.env.JWT_REFRESH_SECRET,
       { expiresIn: "7d" }
     );
 
-    // 🍪 HttpOnly cookie
-    res.cookie("refreshToken", refreshToken, {
-      ...refreshCookieOptions(),
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
-
+    res.cookie(ACCESS_COOKIE, accessToken, authCookieOptions(ACCESS_COOKIE_MAX_AGE));
+    res.cookie(REFRESH_COOKIE, refreshToken, authCookieOptions(REFRESH_COOKIE_MAX_AGE));
 
     res.json({
       message: "Login successful",
-      accessToken,
       user: {
         id: user._id,
         name: user.name,
@@ -135,31 +135,98 @@ export const loginUser = async (req, res) => {
   }
 };
 
-export const logoutUser = (req, res) => {
-  res.clearCookie("refreshToken", refreshCookieOptions());
+export const logoutUser = async (req, res) => {
+  const token = req.cookies?.[REFRESH_COOKIE];
+  if (token) {
+    try {
+      const decoded = jwt.verify(token, process.env.JWT_REFRESH_SECRET, {
+        algorithms: ["HS256"],
+      });
+      if (decoded.tokenUse !== "refresh") {
+        clearAuthCookies(res);
+        return res.json({ message: "Logged out successfully" });
+      }
+      const sessionVersion = Number.isSafeInteger(decoded.sessionVersion)
+        ? decoded.sessionVersion
+        : 0;
+      await User.updateOne(
+        {
+          _id: decoded.id,
+          $or: [
+            { sessionVersion },
+            { sessionVersion: { $exists: false } },
+          ],
+        },
+        { $inc: { sessionVersion: 1 } }
+      );
+    } catch (error) {
+      if (error?.name !== "JsonWebTokenError" && error?.name !== "TokenExpiredError" &&
+        error?.name !== "NotBeforeError") {
+        logServerError("Session logout failed", error);
+        clearAuthCookies(res);
+        return res.status(503).json({
+          message: "Authentication service is temporarily unavailable",
+        });
+      }
+    }
+  }
+  clearAuthCookies(res);
   res.json({ message: "Logged out successfully" });
 };
 
 export const refreshToken = async (req, res) => {
-  const token = req.cookies.refreshToken;
-  if (!token) return res.sendStatus(401);
-
-  try {
-    const decoded = jwt.verify(token, process.env.JWT_REFRESH_SECRET);
-
-    const user = await User.findById(decoded.id).select("role");
-    if (!user) return res.sendStatus(403);
-
-    const newAccessToken = jwt.sign(
-      { id: user._id, role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: "15m" }
-    );
-
-    res.json({ accessToken: newAccessToken });
-  } catch (err) {
-    return res.sendStatus(403);
+  const token = req.cookies?.[REFRESH_COOKIE];
+  if (!token) {
+    clearAuthCookies(res);
+    return res.sendStatus(401);
   }
+
+  let decoded;
+  try {
+    decoded = jwt.verify(token, process.env.JWT_REFRESH_SECRET, {
+      algorithms: ["HS256"],
+    });
+    if (decoded.tokenUse !== "refresh") {
+      clearAuthCookies(res);
+      return res.sendStatus(401);
+    }
+  } catch {
+    clearAuthCookies(res);
+    return res.sendStatus(401);
+  }
+
+  let user;
+  try {
+    user = await User.findById(decoded.id).select("name email role sessionVersion");
+  } catch (error) {
+    logServerError("Session refresh lookup failed", error);
+    return res.status(503).json({ message: "Authentication service is temporarily unavailable" });
+  }
+  if (!user) {
+    clearAuthCookies(res);
+    return res.sendStatus(401);
+  }
+  const currentSessionVersion = user.sessionVersion || 0;
+  if ((decoded.sessionVersion || 0) !== currentSessionVersion) {
+    clearAuthCookies(res);
+    return res.sendStatus(401);
+  }
+
+  const newAccessToken = jwt.sign(
+    { id: user._id, role: user.role, tokenUse: "access" },
+    process.env.JWT_SECRET,
+    { expiresIn: "15m" }
+  );
+
+  res.cookie(ACCESS_COOKIE, newAccessToken, authCookieOptions(ACCESS_COOKIE_MAX_AGE));
+  res.json({
+    user: {
+      id: user._id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+    },
+  });
 };
 
 export const getPublicStats = async (req, res) => {
@@ -306,6 +373,7 @@ export const resetPassword = async (req, res) => {
       },
       {
         $set: { password: hashedPassword },
+        $inc: { sessionVersion: 1 },
         $unset: { resetPasswordToken: "", resetPasswordExpires: "" },
       },
       { new: false, runValidators: true }

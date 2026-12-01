@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
-import { ipKeyGenerator, rateLimit } from "express-rate-limit";
+import { ipKeyGenerator } from "express-rate-limit";
 import dotenv from "dotenv";
+import {
+  createSharedRateLimiter,
+  sharedRateLimitStore,
+} from "./sharedRateLimit.js";
 
 dotenv.config();
 
@@ -27,20 +31,27 @@ export const createLoginRateLimits = ({
   windowMs = 15 * 60 * 1000,
   ipLimit = 30,
   accountLimit = 5,
+  store = sharedRateLimitStore,
 } = {}) => {
-  const commonOptions = {
-    windowMs,
-    standardHeaders: "draft-8",
-    legacyHeaders: false,
-    skipSuccessfulRequests: true,
-    handler: (_req, res) => res.status(429).json({
-      message: "Too many login attempts. Please try again later.",
-    }),
-  };
-
   return [
-    rateLimit({ ...commonOptions, limit: ipLimit }),
-    rateLimit({ ...commonOptions, limit: accountLimit, keyGenerator: getLoginAccountKey }),
+    createSharedRateLimiter({
+      store,
+      namespace: "login-ip",
+      windowMs,
+      limit: ipLimit,
+      keyGenerator: (req) => ipKeyGenerator(req.ip),
+      skipSuccessfulRequests: true,
+      message: { message: "Too many login attempts. Please try again later." },
+    }),
+    createSharedRateLimiter({
+      store,
+      namespace: "login-account-ip",
+      windowMs,
+      limit: accountLimit,
+      keyGenerator: getLoginAccountKey,
+      skipSuccessfulRequests: true,
+      message: { message: "Too many login attempts. Please try again later." },
+    }),
   ];
 };
 

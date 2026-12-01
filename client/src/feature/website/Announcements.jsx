@@ -13,7 +13,7 @@ export default function Announcements() {
         const res = await api.get("/public/announcements");
         setAnnouncements(res.data);
       } catch (error) {
-        console.error("Failed to fetch announcements", error);
+        console.error("Failed to fetch announcements", error.response?.status || "network error");
       } finally {
         setLoading(false);
       }

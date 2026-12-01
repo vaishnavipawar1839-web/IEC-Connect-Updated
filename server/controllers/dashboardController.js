@@ -1,5 +1,6 @@
 import Proposal from "../models/Proposal.js";
 import User from "../models/User.js";
+import { toProposalForUser } from "../utils/proposalAccess.js";
 
 /* ================= RESEARCHER ================= */
 
@@ -29,7 +30,10 @@ export const researcherDashboard = async (req, res) => {
     })
   };
 
-  res.json({ stats, recentProposals: proposals });
+  res.json({
+    stats,
+    recentProposals: proposals.map((proposal) => toProposalForUser(proposal, req.user)),
+  });
 };
 
 /* ================= REVIEWER ================= */
@@ -44,13 +48,31 @@ export const reviewerDashboard = async (req, res) => {
       .select("title status createdAt researcher reviewCycle reviewRecords")
       .populate("researcher", "shortCode")
       .sort({ createdAt: -1 });
-    const assignedProposals = assignedProposalDocuments.map((proposal) => ({
-      ...proposal.toObject(),
-      myReviewSubmitted: (proposal.reviewRecords || []).some(
-        (review) => review.reviewer.toString() === reviewerId &&
-          (review.cycle || 1) === (proposal.reviewCycle || 1)
-      ),
-    }));
+    const assignedProposals = assignedProposalDocuments.map((proposal) => {
+      const data = proposal.toObject();
+      const ownReviewRecords = (data.reviewRecords || []).filter(
+        (review) => review.reviewer.toString() === reviewerId
+      );
+      const myReviewSubmitted = ownReviewRecords.some(
+        (review) => (review.cycle || 1) === (data.reviewCycle || 1)
+      );
+
+      if (data.status !== "under_review") {
+        return {
+          _id: data._id,
+          title: data.title,
+          status: data.status,
+          reviewRecords: ownReviewRecords,
+          myReviewSubmitted,
+        };
+      }
+
+      return {
+        ...data,
+        reviewRecords: ownReviewRecords,
+        myReviewSubmitted,
+      };
+    });
 
     const pendingCount = assignedProposals.filter(
       (proposal) => proposal.status === "under_review" && !proposal.myReviewSubmitted

@@ -1,67 +1,37 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import api from "../api/axios";
+import api, { ensureCsrfToken, resetCsrfToken } from "../api/axios";
+import { clearAuthStorage } from "../utils/authStorage";
 
 const AuthContext = createContext(null);
-const clearStoredAuth = () => {
-  localStorage.removeItem("token");
-  localStorage.removeItem("user");
-  localStorage.removeItem("userRole");
-};
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [status, setStatus] = useState("loading"); // loading, authenticated, unauthenticated
 
   const initAuth = async () => {
-    const token = localStorage.getItem("token");
-    const storedUser = localStorage.getItem("user");
-
-    if (!token || !storedUser) {
-      clearStoredAuth();
-      setUser(null);
-      setStatus("unauthenticated");
-      return;
-    }
-
     try {
-      // Set user from storage immediately before refreshing to avoid flickers
-      setUser(JSON.parse(storedUser));
-      setStatus("authenticated");
-
-      // Verify and refresh token
+      clearAuthStorage();
+      await ensureCsrfToken();
       const res = await api.post("/users/refresh-token");
-      const { accessToken, user: refreshedUser } = res.data;
-      
-      localStorage.setItem("token", accessToken);
-      
-      // Update user if returned, otherwise keep the stored one
-      if (refreshedUser) {
-        localStorage.setItem("user", JSON.stringify(refreshedUser));
-        localStorage.setItem("userRole", refreshedUser.role);
-        setUser(refreshedUser);
-      } else {
-        // Fallback: Use the stored user we already parsed
-        setUser(JSON.parse(storedUser));
-      }
+      setUser(res.data.user);
+      setStatus("authenticated");
     } catch (error) {
-      console.error("Auth initialization failed:", error);
-      clearStoredAuth();
+      console.error("Authentication initialization failed", error.response?.status || "network error");
+      clearAuthStorage();
+      resetCsrfToken();
       setUser(null);
       setStatus("unauthenticated");
     }
   };
 
   useEffect(() => {
-    initAuth();
+    void Promise.resolve().then(initAuth);
   }, []);
 
   const login = async (payload) => {
+    await ensureCsrfToken();
     const res = await api.post("/users/login", payload);
-    const { accessToken, user: userData } = res.data;
-
-    localStorage.setItem("token", accessToken);
-    localStorage.setItem("user", JSON.stringify(userData));
-    localStorage.setItem("userRole", userData.role);
+    const { user: userData } = res.data;
 
     setUser(userData);
     setStatus("authenticated");
@@ -70,13 +40,15 @@ export function AuthProvider({ children }) {
   const logout = async () => {
     try {
       await api.post("/users/logout");
-    } catch (err) {
-      console.error("Logout request failed:", err);
-    } finally {
-      clearStoredAuth();
-      setUser(null);
-      setStatus("unauthenticated");
+    } catch (error) {
+      console.error("Logout request failed", error.response?.status || "network error");
+      return false;
     }
+    clearAuthStorage();
+    resetCsrfToken();
+    setUser(null);
+    setStatus("unauthenticated");
+    return true;
   };
 
   const value = {

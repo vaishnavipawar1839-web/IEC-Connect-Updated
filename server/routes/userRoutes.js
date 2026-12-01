@@ -9,18 +9,27 @@ import {
   validateResetToken,
   resetPassword,
 } from "../controllers/userController.js";
-import { passwordRecoveryRateLimits } from "../middleware/passwordRecoveryRateLimit.js";
-import { loginRateLimits } from "../middleware/loginRateLimit.js";
+import { issueCsrfToken } from "../middleware/csrfProtection.js";
+import { createPasswordRecoveryRateLimits } from "../middleware/passwordRecoveryRateLimit.js";
+import { createLoginRateLimits } from "../middleware/loginRateLimit.js";
+import { sharedRateLimitStore } from "../middleware/sharedRateLimit.js";
 
-const router = express.Router();
+export const createUserRouter = (store = sharedRateLimitStore) => {
+  const router = express.Router();
+  const recoveryLimits = createPasswordRecoveryRateLimits({ store });
+  const loginLimits = createLoginRateLimits({ store });
 
-router.post("/register", registerUser);
-router.post("/login", ...loginRateLimits, loginUser);
-router.post("/logout", logoutUser);
-router.post("/refresh-token", refreshToken);
-router.get("/stats", getPublicStats);
-router.post("/forgot-password", passwordRecoveryRateLimits.forgotPassword, forgotPassword);
-router.get("/reset-password/:token", passwordRecoveryRateLimits.validateResetToken, validateResetToken);
-router.post("/reset-password/:token", passwordRecoveryRateLimits.resetPassword, resetPassword);
+  router.get("/csrf-token", issueCsrfToken());
+  router.post("/register", registerUser);
+  router.post("/login", ...loginLimits, loginUser);
+  router.post("/logout", logoutUser);
+  router.post("/refresh-token", refreshToken);
+  router.get("/stats", getPublicStats);
+  router.post("/forgot-password", recoveryLimits.forgotPassword, forgotPassword);
+  router.get("/reset-password/:token", recoveryLimits.validateResetToken, validateResetToken);
+  router.post("/reset-password/:token", recoveryLimits.resetPassword, resetPassword);
 
-export default router;
+  return router;
+};
+
+export default createUserRouter();

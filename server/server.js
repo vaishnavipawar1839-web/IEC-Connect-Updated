@@ -3,7 +3,7 @@ dotenv.config();
 
 import express from "express";
 import mongoose from "mongoose";
-import cors from "cors";
+import { createCorsMiddleware } from "./middleware/cors.js";
 import userRoutes from "./routes/userRoutes.js";
 import cookieParser from "cookie-parser";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
@@ -17,40 +17,37 @@ import scrutinyRoutes from "./routes/scrutinyRoutes.js";
 import publicRoutes from "./routes/publicRoutes.js";
 import trackingRoutes from "./routes/trackingRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
-import { createSecurityHeaders } from "./middleware/securityHeaders.js";
+import {
+  createHttpsEnforcement,
+  createSecurityHeaders,
+} from "./middleware/securityHeaders.js";
 import { getTrustProxyHops } from "./middleware/loginRateLimit.js";
+import { createCsrfProtection } from "./middleware/csrfProtection.js";
+import { getAllowedOrigins } from "./utils/securityConfig.js";
+import {
+  sharedRateLimitStore,
+  shouldUseSharedMongoRateLimitStore,
+} from "./middleware/sharedRateLimit.js";
 import { logServerError } from "./utils/errorHandling.js";
 
 const app = express();
-const allowedOrigin = process.env.ALLOWED_ORIGIN || "http://localhost:5173";
+const useSharedMongoRateLimits = shouldUseSharedMongoRateLimitStore();
+if (useSharedMongoRateLimits) sharedRateLimitStore.useMongo();
+const allowedOrigins = getAllowedOrigins();
 
 app.set("trust proxy", getTrustProxyHops());
-app.use(createSecurityHeaders({ frontendOrigin: allowedOrigin }));
+app.use(createSecurityHeaders({
+  frontendOrigins: allowedOrigins,
+  enableHsts: process.env.ENABLE_HSTS === "true",
+}));
+app.use(createHttpsEnforcement());
 
 app.use(express.json({ limit: "50mb" }));
 app.use(cookieParser());
 
-app.use(cors({
-  origin: (origin, callback) => {
-    const normalizedOrigin = origin ? origin.replace(/\/$/, "") : null;
-    const normalizedAllowed = allowedOrigin ? allowedOrigin.replace(/\/$/, "") : null;
+app.use(createCorsMiddleware(allowedOrigins));
 
-    const allowedList = [normalizedAllowed, "http://localhost:5173", "http://127.0.0.1:5173"];
-
-    const isLocalhost = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalizedOrigin);
-
-    if (!origin || allowedList.includes(normalizedOrigin) || isLocalhost) {
-      callback(null, true);
-
-    } else {
-      console.log(`Blocked by CORS. Incoming: ${origin}, Allowed: ${allowedOrigin}`);
-      callback(new Error('Not allowed by CORS'));
-    }
-  },
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Origin', 'X-Requested-With', 'Content-Type', 'Accept', 'Authorization', 'X-Field-Path', 'X-File-Name']
-}));
+app.use("/api", createCsrfProtection({ allowedOrigins }));
 
 // Diagnostic / Health Check Routes
 app.get("/", (req, res) => res.json({ message: "EthixPortal API is live", env: process.env.NODE_ENV }));
@@ -79,6 +76,14 @@ mongoose.connect(process.env.MONGO_URI, {
     console.log("MongoDB connected");
     console.log("Connected DB:", mongoose.connection.name);
     console.log("Host:", mongoose.connection.host);
+    if (sharedRateLimitStore.usesMongo) {
+      return sharedRateLimitStore.initialize(mongoose.connection.db);
+    }
+    if (process.env.NODE_ENV === "production") {
+      console.warn("Login and recovery rate limits are process-local; use a single backend instance unless shared MongoDB rate limits are verified and enabled");
+    }
+  })
+  .then(() => {
     app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
   })
   .catch(err => {

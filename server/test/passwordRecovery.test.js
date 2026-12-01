@@ -471,6 +471,7 @@ test("reset password validates supported-role tokens, hashes passwords, and cons
     assert.ok(filter.resetPasswordExpires.$gt);
     assert.deepEqual(filter.role.$in.sort(), ["admin", "researcher", "scrutiny"]);
     assert.deepEqual(update.$unset, { resetPasswordToken: "", resetPasswordExpires: "" });
+    assert.deepEqual(update.$inc, { sessionVersion: 1 });
     assert.match(update.$set.password, /^\$2[aby]\$\d{2}\$/);
     assert.equal(options.new, false);
     assert.equal(options.runValidators, true);
@@ -484,6 +485,7 @@ test("reset password validates supported-role tokens, hashes passwords, and cons
     }
 
     currentUser.password = update.$set.password;
+    currentUser.sessionVersion = (currentUser.sessionVersion || 0) + update.$inc.sessionVersion;
     delete currentUser.resetPasswordToken;
     delete currentUser.resetPasswordExpires;
     return currentUser;
@@ -516,6 +518,7 @@ test("reset password validates supported-role tokens, hashes passwords, and cons
     assert.equal(await bcrypt.compare(newPassword, currentUser.password), true);
     assert.equal(currentUser.resetPasswordToken, undefined);
     assert.equal(currentUser.resetPasswordExpires, undefined);
+    assert.equal(currentUser.sessionVersion, 1);
     assert.equal(response.body.role, role);
 
     const reusedToken = makeResponse();

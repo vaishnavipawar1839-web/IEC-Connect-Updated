@@ -349,7 +349,7 @@ export default function ProposalWizard() {
                 const rzp = new window.Razorpay(options);
                 rzp.open();
             } catch (err) {
-                console.error("Razorpay error:", err);
+                console.error("Razorpay initialization failed", err.code || "unknown");
                 toast.error("Failed to initiate payment. Please try again.");
             }
         };
@@ -408,7 +408,7 @@ export default function ProposalWizard() {
                     // The axios interceptor handles redirect; we just bail out
                 } else if (err.message !== "Study Title is required before saving") {
                     toast.error("Failed to save draft. Please try again.");
-                    console.error("Draft save error:", err);
+                    console.error("Draft save failed", err.response?.status || "network error");
                 }
                 return false;
             } finally {
@@ -487,7 +487,7 @@ export default function ProposalWizard() {
                     toast.error("File too large — the server rejected it");
                 } else if (err.message !== "Study Title is required before saving") {
                     toast.error(err.response?.data?.message || err.message || "Upload failed. Please try again.");
-                    console.error("Upload error:", err);
+                    console.error("Proposal upload failed", err.response?.status || "network error");
                 }
                 // Reset input so the user can retry
                 e.target.value = "";
@@ -586,7 +586,7 @@ export default function ProposalWizard() {
                         toast.error(authMsg);
                     } else if (err.message !== "Study Title is required before saving") {
                         toast.error("Submission failed — please try again.");
-                        console.error("Submit error:", err);
+                        console.error("Proposal submission failed", err.response?.status || "network error");
                     }
                 } finally {
                     setIsSubmitting(false);

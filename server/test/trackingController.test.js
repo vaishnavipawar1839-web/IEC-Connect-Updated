@@ -5,6 +5,7 @@ import User from "../models/User.js";
 import Notification from "../models/Notification.js";
 import {
   assignProposalReviewers,
+  getProposalTracking,
   submitFinalDecision,
   submitReviewerRecommendation,
 } from "../controllers/trackingController.js";
@@ -32,6 +33,54 @@ const makeResponse = () => ({
     this.body = body;
     return this;
   },
+});
+
+test("tracking exposes aggregate reviewer progress without peer IDs to non-admins", async (t) => {
+  const proposal = makeProposal();
+  proposal.researcher = "researcher-1";
+  proposal.reviewRecords = [{
+    reviewer: "reviewer-1",
+    cycle: 1,
+    recommendation: "approve",
+    comments: "Own review",
+  }];
+  const originalFindById = Proposal.findById;
+  Proposal.findById = () => ({
+    populate() {
+      return this;
+    },
+    then(resolve, reject) {
+      return Promise.resolve(proposal).then(resolve, reject);
+    },
+  });
+  t.after(() => { Proposal.findById = originalFindById; });
+
+  for (const user of [
+    { id: "reviewer-1", role: "reviewer" },
+    { id: "researcher-1", role: "researcher" },
+    { id: "scrutiny-1", role: "scrutiny" },
+  ]) {
+    const response = makeResponse();
+    await getProposalTracking({ params: { id: proposal._id }, user }, response);
+    assert.deepEqual(response.body.reviewProgress, {
+      assigned: 2,
+      completed: 1,
+      pending: [],
+      allComplete: false,
+    });
+    if (user.role === "reviewer") {
+      assert.deepEqual(response.body.assignedReviewers, ["reviewer-1"]);
+    } else {
+      assert.deepEqual(response.body.assignedReviewers, []);
+    }
+  }
+
+  const adminResponse = makeResponse();
+  await getProposalTracking({
+    params: { id: proposal._id },
+    user: { id: "admin-1", role: "admin" },
+  }, adminResponse);
+  assert.deepEqual(adminResponse.body.reviewProgress.pending, ["reviewer-2"]);
 });
 
 const stubNotifications = (t) => {

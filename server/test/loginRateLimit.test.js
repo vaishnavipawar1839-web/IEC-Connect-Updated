@@ -2,11 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import { createLoginRateLimits, getTrustProxyHops } from "../middleware/loginRateLimit.js";
+import { MemoryRateLimitStore } from "../middleware/sharedRateLimit.js";
 
 const startLoginServer = async (limits, loginStatus = 401) => {
   const app = express();
   app.use(express.json());
-  app.post("/login", ...createLoginRateLimits(limits), (_req, res) => {
+  app.post("/login", ...createLoginRateLimits({
+    ...limits,
+    store: new MemoryRateLimitStore(),
+  }), (_req, res) => {
     res.status(loginStatus).json({ message: "Invalid email or password" });
   });
   const server = app.listen(0, "127.0.0.1");

@@ -5,10 +5,12 @@ import crypto from "crypto";
 import { unlink } from "node:fs/promises";
 import User from "../models/User.js";
 import {
+  canAccessProposalFiles,
   canAccessProposal,
   getResearcherFields,
   isAssignedReviewer,
   isProposalOwner,
+  toProposalForUser,
   toPublicProposal,
 } from "../utils/proposalAccess.js";
 import { initializeProposalHistory, transitionProposal } from "../utils/proposalWorkflow.js";
@@ -179,7 +181,7 @@ export const saveDraft = async (req, res) => {
       await proposal.save({ validateBeforeSave: false });
     }
 
-    res.json(proposal);
+    res.json(toProposalForUser(proposal, req.user));
   } catch (error) {
     logServerError("Proposal draft save failed", error);
     res.status(400).json({
@@ -254,7 +256,7 @@ export const submitProposal = async (req, res) => {
         ? `${proposal.title || "A proposal"} has been revised and resubmitted for admin approval.`
         : `${proposal.title || "A proposal"} has been submitted and is awaiting admin review.`,
     });
-    res.json({ message: "Proposal submitted", proposal });
+    res.json({ message: "Proposal submitted", proposal: toProposalForUser(proposal, req.user) });
   } catch (error) {
     logServerError("Proposal submission failed", error);
     res.status(error.statusCode || 500).json({
@@ -431,7 +433,11 @@ export const getProposalById = async (req, res) => {
       return res.status(403).json({ message: "Unauthorized access to this proposal" });
     }
 
-    res.json(proposal);
+    const safeProposal = toProposalForUser(proposal, req.user);
+    if (!safeProposal) {
+      return res.status(403).json({ message: "Unauthorized access to this proposal" });
+    }
+    res.json(safeProposal);
   } catch (error) {
     logServerError("Proposal lookup failed", error);
     res.status(error.statusCode || 500).json({
@@ -447,7 +453,7 @@ export const downloadDocuments = async (req, res) => {
     if (!proposal || !proposal.documents || proposal.documents.length === 0) {
       return res.status(404).json({ message: "No documents found" });
     }
-    if (!canAccessProposal(proposal, req.user)) {
+    if (!canAccessProposalFiles(proposal, req.user)) {
       return res.status(403).json({ message: "You cannot access these documents" });
     }
 
@@ -465,7 +471,7 @@ export const downloadProposalFile = async (req, res) => {
   try {
     const proposal = await Proposal.findById(req.params.id);
     if (!proposal) return res.status(404).json({ message: "Proposal not found" });
-    if (!canAccessProposal(proposal, req.user)) {
+    if (!canAccessProposalFiles(proposal, req.user)) {
       return res.status(403).json({ message: "You cannot access this document" });
     }
 
@@ -508,7 +514,7 @@ export const updateProposal = async (req, res) => {
       );
       return failureResponse;
     }
-    res.json(proposal);
+    res.json(toProposalForUser(proposal, req.user));
   } catch (error) {
     logServerError("Proposal update failed", error);
     res.status(400).json({
@@ -547,7 +553,10 @@ export const resubmitProposal = async (req, res) => {
       title: "Revised proposal resubmitted",
       message: `${proposal.title || "A proposal"} has been revised and resubmitted for admin approval.`,
     });
-    res.json({ message: "Proposal resubmitted", proposal });
+    res.json({
+      message: "Proposal resubmitted",
+      proposal: toProposalForUser(proposal, req.user),
+    });
   } catch (error) {
     logServerError("Proposal resubmission failed", error);
     res.status(500).json({
@@ -570,7 +579,12 @@ export const getProposalForReview = async (req, res) => {
       return res.status(403).json({ message: "Not authorized to review this proposal" });
     }
 
-    res.json(proposal);
+    const safeProposal = toProposalForUser(proposal, req.user);
+    if (!safeProposal) {
+      return res.status(403).json({ message: "You are not authorized to access this proposal" });
+    }
+
+    res.json(safeProposal);
   } catch (error) {
     logServerError("Reviewer proposal lookup failed", error);
     res.status(500).json({
@@ -614,7 +628,10 @@ export const withdrawProposal = async (req, res) => {
     proposal.withdrawnBy = req.user.id;
     await proposal.save();
 
-    res.json({ message: "Proposal withdrawn successfully", proposal });
+    res.json({
+      message: "Proposal withdrawn successfully",
+      proposal: toProposalForUser(proposal, req.user),
+    });
   } catch (error) {
     logServerError("Proposal withdrawal failed", error);
     res.status(error.statusCode || 500).json({
@@ -741,7 +758,10 @@ export const verifyRazorpayPayment = async (req, res) => {
 
       await proposal.save();
 
-      res.json({ message: "Payment verified successfully", proposal });
+      res.json({
+        message: "Payment verified successfully",
+        proposal: toProposalForUser(proposal, req.user),
+      });
     } else {
       console.warn(`Signature mismatch for proposal ${id}. Received: ${razorpay_signature}`);
       res.status(400).json({ message: "Invalid payment signature" });

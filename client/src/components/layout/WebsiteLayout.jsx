@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Outlet, NavLink, Link, useNavigate } from "react-router-dom";
 import { Shield, Menu, X, ChevronRight, LayoutDashboard, LogOut } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
+import { toast } from "sonner";
 
 const navLinks = [
   { to: "/about",        label: "About IEC" },
@@ -17,7 +18,10 @@ export default function WebsiteLayout() {
   const navigate = useNavigate();
 
   const handleLogout = async () => {
-    await logout();
+    if (!(await logout())) {
+      toast.error("Could not sign out. Please try again.");
+      return;
+    }
     setOpen(false);
     navigate("/login");
   };
